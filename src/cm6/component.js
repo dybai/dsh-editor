@@ -676,7 +676,18 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			if (text !== applied) {
 				mirroringRef.current = true;
 				try {
-					surface.handle.setContent(text, selection);
+					// TEMPORARY DIAGNOSTIC: does the machine write LAND?
+					try {
+						const __before = surface.handle.docText();
+						const __vid = surface.handle.viewId ? surface.handle.viewId : 'n/a';
+						surface.handle.setContent(text, selection);
+						const __after = surface.handle.docText();
+						(window.__setContentLog = window.__setContentLog || []).push({
+							t: Date.now(), vid: __vid, textLen: text.length, before: __before.length, after: __after.length,
+						});
+					} catch (__e) {
+						(window.__setContentLog = window.__setContentLog || []).push({ t: Date.now(), THREW: String(__e).slice(0, 120) });
+					}
 					lastTextRef.current = text;
 				} catch (error) {
 					// a failing machine mirror never breaks the component —

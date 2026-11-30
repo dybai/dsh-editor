@@ -831,6 +831,11 @@ export function createCm6ViewFactory(cm6) {
 		}
 
 		const handle = {
+			/** TEMPORARY DIAGNOSTIC: identifies which view this handle drives. */
+			viewId() {
+				return view.dom.getAttribute('data-view-id') || `len${view.state.doc.length}`;
+			},
+
 			/** The live document text — the authoritative last-applied mirror state. */
 			docText() {
 				return view.state.doc.toString();

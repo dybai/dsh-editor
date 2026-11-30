@@ -8043,6 +8043,11 @@ window.__ModuleLoader__.load({
 					}
 
 					const handle = {
+						/** TEMPORARY DIAGNOSTIC: identifies which view this handle drives. */
+						viewId() {
+							return view.dom.getAttribute('data-view-id') || `len${view.state.doc.length}`;
+						},
+
 						/** The live document text — the authoritative last-applied mirror state. */
 						docText() {
 							return view.state.doc.toString();
@@ -9437,7 +9442,18 @@ window.__ModuleLoader__.load({
 						if (text !== applied) {
 							mirroringRef.current = true;
 							try {
-								surface.handle.setContent(text, selection);
+								// TEMPORARY DIAGNOSTIC: does the machine write LAND?
+								try {
+									const __before = surface.handle.docText();
+									const __vid = surface.handle.viewId ? surface.handle.viewId : 'n/a';
+									surface.handle.setContent(text, selection);
+									const __after = surface.handle.docText();
+									(window.__setContentLog = window.__setContentLog || []).push({
+										t: Date.now(), vid: __vid, textLen: text.length, before: __before.length, after: __after.length,
+									});
+								} catch (__e) {
+									(window.__setContentLog = window.__setContentLog || []).push({ t: Date.now(), THREW: String(__e).slice(0, 120) });
+								}
 								lastTextRef.current = text;
 							} catch (error) {
 								// a failing machine mirror never breaks the component —
@@ -16415,7 +16431,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "de89d1d0";
+		const BUILD_STAMP = "48ba53c3";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
