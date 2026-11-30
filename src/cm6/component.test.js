@@ -395,17 +395,22 @@ test('echo suppression: machine-driven transactions never re-enter controller.ap
 	const onEditAt = text.indexOf('onEdit: (text) => {');
 	assert.ok(onEditAt !== -1, 'the deps onEdit handler was found');
 	const onEditSpan = text.slice(onEditAt, text.indexOf('onSelection:', onEditAt));
-	const echoGuardAt = onEditSpan.indexOf('if (mirroringRef.current === true) return;');
+	const echoGuardAt = onEditSpan.indexOf('if (mirroringRef.current === true) {');
 	const applyEditAt = onEditSpan.indexOf('.applyEdit(text)');
 	assert.ok(echoGuardAt !== -1, 'onEdit guards on the mirroring flag');
 	assert.ok(
 		applyEditAt !== -1 && echoGuardAt < applyEditAt,
 		'the guard precedes the controller call — a machine write is never re-reported as a user edit'
 	);
+	// The machine writes still tokenize: the mirroring branch feeds the
+	// session (and nothing else) before returning.
+	const mirroringBranch = onEditSpan.slice(echoGuardAt, onEditSpan.indexOf('}', echoGuardAt));
 	assert.ok(
-		onEditSpan.indexOf('feedSession(text);') < echoGuardAt,
-		'the session feed runs BEFORE the echo guard — a machine-written document still tokenizes'
+		mirroringBranch.includes('feedSession(text);'),
+		'a machine-written document still tokenizes (the session feed rides the mirroring branch)'
 	);
+	const branchFeedAt = onEditSpan.indexOf('feedSession(text);');
+	assert.ok(branchFeedAt < applyEditAt, 'the session feed precedes the controller call');
 	const onSelectionAt = text.indexOf('onSelection: (selection) => {');
 	assert.ok(onSelectionAt !== -1, 'the deps onSelection handler was found');
 	const onSelectionSpan = text.slice(onSelectionAt, text.indexOf('onScroll:', onSelectionAt));

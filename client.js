@@ -9257,24 +9257,24 @@ window.__ModuleLoader__.load({
 						let activeLineMemo = { signature: '', text: null, ranges: [] };
 						const deps = {
 							onEdit: (text) => {
-								// The session eats every doc change — user edits AND
-								// machine mirrors alike (update is idempotent for
-								// unchanged text, and a machine-written document must
-								// tokenize too).
-								feedSession(text);
-								lastTextRef.current = text;
-								// Echo suppression: a machine mirror's transaction fires
-								// this listener. The DOM seam's programmatic writes
+								// Echo suppression FIRST: a machine mirror's transaction
+								// fires this listener. The DOM seam's programmatic writes
 								// raised no events; the flag restores that contract —
 								// the machine's own write must never be re-reported as
 								// a user edit.
-								if (mirroringRef.current === true) return;
+								if (mirroringRef.current === true) {
+									feedSession(text);
+									lastTextRef.current = text;
+									return;
+								}
 								// THE REVERT-REJECTION: within a second of a machine
 								// write, an "edit" that is byte-identical to the
 								// PRE-WRITE document is the DOM observer's revert of OUR
 								// write — not a user edit. Re-assert the machine text
-								// and skip the report; reporting it would poison the
-								// machine draft with the pre-write content.
+								// and skip the report AND the tokenize (a reverting
+								// environment used to spin the CPU here: tokenize →
+								// revert → tokenize → …); the re-assert's own mirror
+								// write re-feeds the session.
 								const write = lastMachineWriteRef.current;
 								if (write !== null && Date.now() - write.at < 1000 && text === write.before) {
 									// Re-assert through the mirror — but under the same
@@ -9285,6 +9285,8 @@ window.__ModuleLoader__.load({
 									if ((convergeTotalRef.current || 0) <= 5) setMirrorTick((tick) => tick + 1);
 									return;
 								}
+								feedSession(text);
+								lastTextRef.current = text;
 								const live = controllerRef.current;
 								if (live !== null) live.applyEdit(text);
 							},
@@ -16485,7 +16487,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "7ebc0d5b";
+		const BUILD_STAMP = "00e5b1d8";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
