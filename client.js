@@ -8075,16 +8075,28 @@ window.__ModuleLoader__.load({
 						/** Replace the whole document (a machine write), optionally selecting. */
 						setContent(text, selection) {
 							const next = typeof text === 'string' ? text : '';
+							// TEMPORARY DIAGNOSTIC: the closest-to-CM6 record of a machine
+							// write landing (or not) on THIS view.
+							const __before = view.state.doc.toString();
+							const next2 = next;
 							const range = selection === null || typeof selection !== 'object' ? null : selection;
 							view.dispatch({
-								changes: { from: 0, to: view.state.doc.length, insert: next },
-								selection: range === null ? undefined : cm6.EditorSelection.range(clampOffset(range.start, next.length), clampOffset(range.end, next.length)),
+								changes: { from: 0, to: view.state.doc.length, insert: next2 },
+								selection: range === null ? undefined : cm6.EditorSelection.range(clampOffset(range.start, next2.length), clampOffset(range.end, next2.length)),
 								// A machine write is not a user edit: keep it OUT of the
 								// undo history so Ctrl+Z reverts the user's last edit,
 								// never the framework's last write (M1 — the DOM seam's
 								// programmatic writes were never in any history either).
 								annotations: cm6.Transaction.addToHistory.of(false),
 							});
+							const __after = view.state.doc.toString();
+							try {
+								(window.__handleSetLog = window.__handleSetLog || []).push({
+									t: Date.now(), beforeLen: __before.length, beforeTabs: (__before.match(/\t/g) || []).length,
+									insertLen: next2.length, afterLen: __after.length, afterTabs: (__after.match(/\t/g) || []).length,
+									attached: view.dom.isConnected,
+								});
+							} catch { /* diagnostics never break the write */ }
 						},
 
 						/** Mirror a machine selection into the view (skipping no-op writes). */
@@ -16431,7 +16443,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "48ba53c3";
+		const BUILD_STAMP = "cad2ed29";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
