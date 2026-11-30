@@ -7872,8 +7872,16 @@ window.__ModuleLoader__.load({
 					function tabIndent(view) {
 						const indent = currentPlan.indent;
 						if (indent.mode === 'tabs') {
-							// A literal tab through an insertText-style transaction; the
-							// selection maps through the change and lands after the byte.
+							// A NON-EMPTY selection indents the selected lines (the
+							// standard editor semantic). The old whole-range '\t'
+							// replace DELETED the selected text — during the broken-era
+							// selection desync each Tab press destroyed a wrong range
+							// and the destroyed text never came back: the polluted
+							// drafts this fix exists to prevent.
+							if (!view.state.selection.main.empty) return cm6.indentMore(view);
+							// A collapsed cursor: a literal tab through an
+							// insertText-style transaction; the selection maps through
+							// the change and lands after the byte.
 							view.dispatch({
 								changes: view.state.selection.ranges.map((range) => ({ from: range.from, to: range.to, insert: '\t' })),
 							});
@@ -8024,6 +8032,11 @@ window.__ModuleLoader__.load({
 					}
 
 					const handle = {
+						/** The live document text — the authoritative last-applied mirror state. */
+						docText() {
+							return view.state.doc.toString();
+						},
+
 						/** Restore the framework's saved scroll offsets once. */
 						applyInitialScroll(target) {
 							if (target === null || typeof target !== 'object') return;
@@ -9384,7 +9397,21 @@ window.__ModuleLoader__.load({
 						if (surface === null) return;
 						const text = draftText;
 						const selection = state.selection;
-						if (text !== lastTextRef.current) {
+						// The LIVE document is the authoritative "last applied text".
+						// The old lastTextRef comparison went stale across view
+						// re-mounts: a reload re-mounts the view with the React
+						// snapshot, which can lag the machine's settled text — the
+						// stale ref then equaled the stale mount text and SKIPPED the
+						// correcting write, leaving the view permanently diverged from
+						// the machine (the reload-mix bug: polluted content survived
+						// every 重新加载).
+						let applied = lastTextRef.current;
+						try {
+							applied = surface.handle.docText();
+						} catch {
+							// a torn-down surface falls back to the ref
+						}
+						if (text !== applied) {
 							mirroringRef.current = true;
 							try {
 								surface.handle.setContent(text, selection);
@@ -16361,7 +16388,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "a01698b7";
+		const BUILD_STAMP = "942128c3";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */

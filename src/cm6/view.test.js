@@ -72,6 +72,22 @@ test('indent: tabs mode inserts a literal tab; auto/spaces indent through indent
 	assert.ok(text.includes('cm6.indentUnit.of('), 'indentUnit rides the plan indent slice');
 });
 
+test('Tab with a NON-EMPTY selection indents lines — never a destructive whole-range replace (the draft-pollution regression)', () => {
+	// During the broken-era selection desync, every Tab press replaced the
+	// (wrongly-mapped) selected range with one literal '\t' — destroying
+	// the selected text and feeding the polluted drafts. The standard
+	// editor semantic: a non-empty selection indents the selected lines.
+	const text = viewText();
+	const fnAt = text.indexOf('function tabIndent(view)');
+	assert.ok(fnAt !== -1, 'the tabIndent handler was found');
+	const fn = text.slice(fnAt, text.indexOf('\n\t\t}', fnAt) + 5);
+	const emptyGuard = fn.indexOf('!view.state.selection.main.empty');
+	const literalDispatch = fn.indexOf("insert: '\\t'");
+	assert.ok(emptyGuard !== -1, 'the handler distinguishes collapsed vs non-empty selections');
+	assert.ok(literalDispatch > emptyGuard, 'only the COLLAPSED-cursor path reaches the literal-tab insert');
+	assert.ok(fn.indexOf('return cm6.indentMore(view)') < literalDispatch, 'a non-empty selection routes through indentMore before any literal insert');
+});
+
 /* --------------------------------------------- obligation wiring -- */
 
 test('updateListener: docChanged reports edits and selectionSet reports normalized selections', () => {

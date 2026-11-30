@@ -660,8 +660,16 @@ export function createCm6ViewFactory(cm6) {
 		function tabIndent(view) {
 			const indent = currentPlan.indent;
 			if (indent.mode === 'tabs') {
-				// A literal tab through an insertText-style transaction; the
-				// selection maps through the change and lands after the byte.
+				// A NON-EMPTY selection indents the selected lines (the
+				// standard editor semantic). The old whole-range '\t'
+				// replace DELETED the selected text — during the broken-era
+				// selection desync each Tab press destroyed a wrong range
+				// and the destroyed text never came back: the polluted
+				// drafts this fix exists to prevent.
+				if (!view.state.selection.main.empty) return cm6.indentMore(view);
+				// A collapsed cursor: a literal tab through an
+				// insertText-style transaction; the selection maps through
+				// the change and lands after the byte.
 				view.dispatch({
 					changes: view.state.selection.ranges.map((range) => ({ from: range.from, to: range.to, insert: '\t' })),
 				});
@@ -812,6 +820,11 @@ export function createCm6ViewFactory(cm6) {
 		}
 
 		const handle = {
+			/** The live document text — the authoritative last-applied mirror state. */
+			docText() {
+				return view.state.doc.toString();
+			},
+
 			/** Restore the framework's saved scroll offsets once. */
 			applyInitialScroll(target) {
 				if (target === null || typeof target !== 'object') return;

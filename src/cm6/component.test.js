@@ -262,6 +262,26 @@ test('machine mirrors: setContent and mirrorMachineSelection run under the mirro
 	assert.equal(finallyCount, 2, 'both mirrors disarm in a finally (a throwing mirror never leaves the flag armed)');
 });
 
+test('the content mirror compares against the LIVE doc, never the stale ref (the reload-mix regression)', () => {
+	// A reload re-mounts the view with the React snapshot, which can lag
+	// the machine's settled text. Comparing the machine text against the
+	// lastTextRef cache — initialized from that same stale snapshot —
+	// equaled stale-vs-stale and SKIPPED the correcting write, leaving the
+	// view permanently showing polluted content through every 重新加载.
+	const text = componentText();
+	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');
+	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
+	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase]);', mirrorEffectStart));
+	assert.ok(
+		mirrorEffect.includes('surface.handle.docText()'),
+		'the guard reads the LIVE document through handle.docText()'
+	);
+	const guardAt = mirrorEffect.indexOf('if (text !== applied)');
+	assert.ok(guardAt !== -1, 'the guard compares the machine text against the live doc text');
+	const refGuard = /if \(text !== lastTextRef\.current\)/;
+	assert.ok(!refGuard.test(mirrorEffect), 'the stale ref must never be the mirror guard');
+});
+
 test('the mirror effect ALWAYS ends with the catch-up repaint (the active-line duty)', () => {
 	const text = componentText();
 	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');

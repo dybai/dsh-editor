@@ -647,7 +647,21 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			if (surface === null) return;
 			const text = draftText;
 			const selection = state.selection;
-			if (text !== lastTextRef.current) {
+			// The LIVE document is the authoritative "last applied text".
+			// The old lastTextRef comparison went stale across view
+			// re-mounts: a reload re-mounts the view with the React
+			// snapshot, which can lag the machine's settled text — the
+			// stale ref then equaled the stale mount text and SKIPPED the
+			// correcting write, leaving the view permanently diverged from
+			// the machine (the reload-mix bug: polluted content survived
+			// every 重新加载).
+			let applied = lastTextRef.current;
+			try {
+				applied = surface.handle.docText();
+			} catch {
+				// a torn-down surface falls back to the ref
+			}
+			if (text !== applied) {
 				mirroringRef.current = true;
 				try {
 					surface.handle.setContent(text, selection);
