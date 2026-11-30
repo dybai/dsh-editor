@@ -303,6 +303,33 @@ test('the mirror verifies its write landed and converges through the view epoch 
 	assert.ok(viewCreateAt !== -1, 'the view-create effect re-runs on the view epoch');
 });
 
+test('the revert-rejection guard: an observer revert of a fresh machine write is never reported as a user edit (the pollution loop)', () => {
+	// CM6's DOM observer can revert a programmatic write when a stale
+	// browser-mutation context is pending. The revert arrives as a real
+	// doc-change transaction after the mirroring flag disarms and used to
+	// be reported as a USER edit — poisoning the machine draft with the
+	// pre-write content and locking the view onto polluted content
+	// through every reload.
+	const text = componentText();
+	const onEditAt = text.indexOf('onEdit: (text) => {');
+	assert.ok(onEditAt !== -1, 'the onEdit obligation was found');
+	const onEditSpan = text.slice(onEditAt, text.indexOf('onSelection: (selection) => {', onEditAt));
+	assert.ok(
+		onEditSpan.includes('lastMachineWriteRef.current'),
+		'the guard keys on the captured last machine write'
+	);
+	assert.ok(
+		onEditSpan.includes('text === write.before'),
+		'the revert signature = byte-identical to the PRE-WRITE document'
+	);
+	assert.ok(
+		onEditSpan.includes('setMirrorTick((tick) => tick + 1)'),
+		'the revert re-asserts the machine text through the mirror instead of reporting'
+	);
+	const applyEditAt = onEditSpan.indexOf('live.applyEdit(text)');
+	assert.ok(applyEditAt > onEditSpan.indexOf('text === write.before'), 'the report path sits AFTER the revert rejection');
+});
+
 test('the mirror effect ALWAYS ends with the catch-up repaint (the active-line duty)', () => {
 	const text = componentText();
 	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');

@@ -482,6 +482,14 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			// the surface (a remounted view walks once more, never a
 			// stale hit).
 			let activeLineMemo = { signature: '', text: null, ranges: [] };
+			// THE REVERT-REJECTION state: the machine's most recent write,
+			// with the document it replaced. CM6's DOM observer can revert a
+			// programmatic write when a stale browser-mutation context is
+			// pending (the polluted-era view state) — the revert arrives as
+			// a REAL doc-change transaction AFTER the mirroring flag disarms
+			// and used to be reported as a USER edit, poisoning the machine
+			// draft with the pre-write content (the reload-mix loop).
+			const lastMachineWriteRef = React.useRef(null);
 			const deps = {
 				onEdit: (text) => {
 					// The session eats every doc change — user edits AND
@@ -496,6 +504,17 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 					// the machine's own write must never be re-reported as
 					// a user edit.
 					if (mirroringRef.current === true) return;
+					// THE REVERT-REJECTION: within a second of a machine
+					// write, an "edit" that is byte-identical to the
+					// PRE-WRITE document is the DOM observer's revert of OUR
+					// write — not a user edit. Re-assert the machine text
+					// and skip the report; reporting it would poison the
+					// machine draft with the pre-write content.
+					const write = lastMachineWriteRef.current;
+					if (write !== null && Date.now() - write.at < 1000 && text === write.before) {
+						setMirrorTick((tick) => tick + 1); // re-assert through the mirror
+						return;
+					}
 					const live = controllerRef.current;
 					if (live !== null) live.applyEdit(text);
 				},
@@ -686,6 +705,11 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			if (text !== applied) {
 				mirroringRef.current = true;
 				try {
+					// Capture the write for the revert-rejection guard (the
+					// onEdit path above): a follow-up edit matching the
+					// PRE-WRITE document within 1s is the observer's revert,
+					// not a user edit.
+					lastMachineWriteRef.current = { text, before: applied, at: Date.now() };
 					surface.handle.setContent(text, selection);
 					lastTextRef.current = text;
 					// VERIFY-AND-CONVERGE: confirm the write actually landed.
