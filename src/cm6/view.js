@@ -400,9 +400,12 @@ export function createCm6ViewFactory(cm6) {
 			return cm6.layer({
 				above: true,
 				class: 'dsh-editor-cm6-ruler-layer',
-				// Always re-mark: the geometry is one line plus two cheap
-				// measurements, and eq() keeps the DOM untouched between equals.
-				update: () => true,
+				// Re-mark on geometry/doc/viewport/focus changes — never on
+				// selection-only updates (the markers read live layout;
+				// per-selection reads mid-measure forced the visible
+				// one-row content jump on each selection). eq() keeps the
+				// DOM untouched between equal re-marks.
+				update: (update) => update.docChanged || update.viewportChanged || update.geometryChanged || update.focusChanged,
 				markers: (view) => {
 					const geometry = deps.rulerGeometry({
 						enabled: currentPlan.ruler.enabled === true,
@@ -520,7 +523,15 @@ export function createCm6ViewFactory(cm6) {
 			return cm6.layer({
 				above: true,
 				class: 'dsh-editor-cm6-glyph-layer',
-				update: () => true,
+				// Re-mark only on geometry/doc/viewport/focus changes — never
+				// on selection-only updates. The markers read live layout
+				// (getBoundingClientRect per visible line); running that
+				// during every selection update forced synchronous layouts
+				// between CM6's DOM mutation and its scroll compensation,
+				// which surfaced as a visible one-row content jump on each
+				// selection ("文字跟着动"). Glyphs don't depend on the
+				// selection, so selection-only updates skip the re-mark.
+				update: (update) => update.docChanged || update.viewportChanged || update.geometryChanged || update.focusChanged,
 				markers: (view) => {
 					const show = currentPlan.whitespace;
 					if (anyWhitespace(show) !== true) return [];
