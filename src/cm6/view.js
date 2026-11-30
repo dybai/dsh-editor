@@ -739,15 +739,6 @@ export function createCm6ViewFactory(cm6) {
 			view,
 			doc: () => view.state.doc.toString(),
 			selection: () => view.state.selection.main,
-			// TEMPORARY DIAGNOSTIC: the machine's own live state, for the
-			// reload-divergence hunt (view doc vs machine draft/text).
-			machineState: () => {
-				const live = typeof host.__dshEditorDebug_controller === 'function' ? host.__dshEditorDebug_controller() : null;
-				return live ? { text: live.text, draft: live.draft, phase: live.phase, dirty: live.dirty, conflict: live.conflict } : null;
-			},
-			setControllerProbe(fn) {
-				host.__dshEditorDebug_controller = fn;
-			},
 			domLines: () => [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent),
 			check() {
 				const docLines = view.state.doc.toString().split('\n');
