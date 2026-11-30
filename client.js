@@ -7738,7 +7738,7 @@ window.__ModuleLoader__.load({
 								layer: 2,
 								deco: replace
 									? cm6.Decoration.replace({ widget: new GlyphWidget(descriptor.glyph, advance) })
-									: cm6.Decoration.widget({ widget: new GlyphWidget(descriptor.glyph, null), side: -1 }),
+									: cm6.Decoration.widget({ widget: new GlyphWidget(descriptor.glyph, null), side: 1 }),
 								from: descriptor.from + base,
 								to: descriptor.to + base,
 							});
@@ -16385,7 +16385,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "d5111471";
+		const BUILD_STAMP = "111e6d9e";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */

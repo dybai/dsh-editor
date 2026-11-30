@@ -526,7 +526,7 @@ export function createCm6ViewFactory(cm6) {
 					layer: 2,
 					deco: replace
 						? cm6.Decoration.replace({ widget: new GlyphWidget(descriptor.glyph, advance) })
-						: cm6.Decoration.widget({ widget: new GlyphWidget(descriptor.glyph, null), side: -1 }),
+						: cm6.Decoration.widget({ widget: new GlyphWidget(descriptor.glyph, null), side: 1 }),
 					from: descriptor.from + base,
 					to: descriptor.to + base,
 				});
