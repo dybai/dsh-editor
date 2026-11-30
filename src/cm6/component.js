@@ -574,6 +574,14 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 				return undefined;
 			}
 			surfaceRef.current = surface;
+			// TEMPORARY DIAGNOSTIC wiring: the debug handle reads the
+			// machine's live state through the controller ref.
+			try {
+				surface.handle.setControllerProbe(() => {
+					const live = controllerRef.current;
+					return live ? live.getState() : null;
+				});
+			} catch { /* diagnostics never break the mount */ }
 			// The fresh view shows exactly the machine draft — the mirror
 			// effect re-applies any machine selection on top of it.
 			lastTextRef.current = docText;

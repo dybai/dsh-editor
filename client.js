@@ -7951,6 +7951,15 @@ window.__ModuleLoader__.load({
 						view,
 						doc: () => view.state.doc.toString(),
 						selection: () => view.state.selection.main,
+						// TEMPORARY DIAGNOSTIC: the machine's own live state, for the
+						// reload-divergence hunt (view doc vs machine draft/text).
+						machineState: () => {
+							const live = typeof host.__dshEditorDebug_controller === 'function' ? host.__dshEditorDebug_controller() : null;
+							return live ? { text: live.text, draft: live.draft, phase: live.phase, dirty: live.dirty, conflict: live.conflict } : null;
+						},
+						setControllerProbe(fn) {
+							host.__dshEditorDebug_controller = fn;
+						},
 						domLines: () => [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent),
 						check() {
 							const docLines = view.state.doc.toString().split('\n');
@@ -9335,6 +9344,14 @@ window.__ModuleLoader__.load({
 							return undefined;
 						}
 						surfaceRef.current = surface;
+						// TEMPORARY DIAGNOSTIC wiring: the debug handle reads the
+						// machine's live state through the controller ref.
+						try {
+							surface.handle.setControllerProbe(() => {
+								const live = controllerRef.current;
+								return live ? live.getState() : null;
+							});
+						} catch { /* diagnostics never break the mount */ }
 						// The fresh view shows exactly the machine draft — the mirror
 						// effect re-applies any machine selection on top of it.
 						lastTextRef.current = docText;
@@ -16436,7 +16453,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "e64b32ed";
+		const BUILD_STAMP = "316fd7a7";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
