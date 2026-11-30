@@ -334,6 +334,10 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 		// The convergence attempts counter (see viewEpoch above): reset on
 		// every landed machine write, incremented on every reverted one.
 		const convergeAttemptsRef = React.useRef(0);
+		// The GLOBAL convergence total: never reset by view rebuilds — the
+		// hard stop that prevents the infinite destroy/recreate loop when
+		// every machine write gets reverted.
+		const convergeTotalRef = React.useRef(0);
 
 		// Ref-during-render (the mode-code-highlight.js:74 pattern): the
 		// async continuations and per-dispatch callbacks read the LIVE
@@ -512,7 +516,12 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 					// machine draft with the pre-write content.
 					const write = lastMachineWriteRef.current;
 					if (write !== null && Date.now() - write.at < 1000 && text === write.before) {
-						setMirrorTick((tick) => tick + 1); // re-assert through the mirror
+						// Re-assert through the mirror — but under the same
+						// global cap as the convergence loop: a permanently
+						// reverting environment must not create an infinite
+						// setContent/revert/render cycle (the blank-tab
+						// regression).
+						if ((convergeTotalRef.current || 0) <= 5) setMirrorTick((tick) => tick + 1);
 						return;
 					}
 					const live = controllerRef.current;
@@ -712,16 +721,32 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 					let landed = false;
 					try { landed = surface.handle.docText() === text; } catch { landed = false; }
 					if (landed !== true) {
-						const attempts = (convergeAttemptsRef.current || 0) + 1;
-						convergeAttemptsRef.current = attempts;
-						if (attempts <= 2) {
-							setTimeout(() => setMirrorTick((tick) => tick + 1), 120);
+						// THE GLOBAL CAP: a permanently-reverting environment
+						// (the stale pending context never flushing) would
+						// otherwise loop forever — the viewEpoch rebuild
+						// resets the per-round counter, and each rebuild
+						// destroys and recreates the surface, which surfaced
+						// as a permanently blank tab. Across ALL rebuilds,
+						// after 5 total failed landings, give up: the editor
+						// keeps the browser-side content (still fully
+						// usable — the user can edit and save it), and one
+						// warning names the state.
+						convergeAttemptsRef.current = (convergeAttemptsRef.current || 0) + 1;
+						convergeTotalRef.current = (convergeTotalRef.current || 0) + 1;
+						const total = convergeTotalRef.current;
+						if (total > 5) {
+							if (total === 6) {
+								console.warn('[dsh-editor-cm6] machine writes keep getting reverted by the browser; convergence attempts stopped — the view keeps the current content (editing still works)');
+							}
+						} else if (convergeAttemptsRef.current <= 2) {
+							setTimeout(() => setMirrorTick((tick) => tick + 1), 150);
 						} else {
 							convergeAttemptsRef.current = 0;
 							setViewEpoch((epoch) => epoch + 1);
 						}
 					} else {
 						convergeAttemptsRef.current = 0;
+						convergeTotalRef.current = 0;
 					}
 				} catch (error) {
 					// a failing machine mirror never breaks the component —
