@@ -7972,6 +7972,34 @@ window.__ModuleLoader__.load({
 								lastException: this.lastException || null,
 							};
 						},
+						decorations() {
+							const ranges = [];
+							const length = view.state.doc.length;
+							const spansBreak = (from, to) => {
+								try {
+									return view.state.doc.lineAt(from).number !== view.state.doc.lineAt(Math.min(to, length)).number;
+								} catch (error) {
+									return 'THROWS: ' + String(error.message || error);
+								}
+							};
+							for (const deco of view.state.facet(cm6.EditorView.decorations)) {
+								if (deco && typeof deco.between === 'function') {
+									deco.between(0, length, (from, to, value) => {
+										ranges.push({
+											from,
+											to,
+											spansBreak: to > from ? spansBreak(from, to) : false,
+											class: value.class || '',
+											widget: value.widget ? (value.widget.constructor && value.widget.constructor.name) || 'widget' : null,
+											glyph: value.widget && value.widget.glyph !== undefined ? JSON.stringify(value.widget.glyph) : undefined,
+										});
+									});
+								} else if (deco && typeof deco === 'object') {
+									ranges.push({ from: deco.from, to: deco.to, class: deco.class || '', inlineSpec: true });
+								}
+							}
+							return ranges;
+						},
 					};
 					// Multiple keep-mounted tabs each hold a host handle; the window-level
 					// alias points at the most recently mounted instance (fine for the
@@ -16340,7 +16368,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "4f157164";
+		const BUILD_STAMP = "66f1e05f";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
