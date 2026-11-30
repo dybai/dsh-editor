@@ -47,8 +47,16 @@ export function fontStyleClasses(fontStyle) {
 }
 
 /**
- * The base CM6 theme object — selector → declaration list, ready for
+ * The base CM6 theme object — selector → style-object, ready for
  * `EditorView.theme(cm6BaseTheme())`.
+ *
+ * **Spec format red line:** style-mod's spec values are nested OBJECTS
+ * (`{prop: value}` per selector — camelCase keys compile to dashed
+ * properties). A declaration STRING value ("color: red; ...") is iterated
+ * by `for..in` into per-character pseudo-properties and compiles to
+ * invalid CSS bodies that the browser drops wholesale — the 1.0.0
+ * regression that left every glyph SVG unstyled at 300×150. Values here
+ * are objects, verified against the vendored style-mod in theme.test.js.
  *
  * `&` mirrors `.dsh-editor-area`'s font metrics and palette. CM6's base
  * theme hard-codes `monospace`/1.4 on `.cm-scroller`, so the scroller
@@ -59,23 +67,35 @@ export function fontStyleClasses(fontStyle) {
  * fontStyle classes get their matching declarations so the highlight
  * adapter's decoration classes have styles.
  *
- * @returns {Record<string, string>} the theme rules, a fresh object per
- * call.
+ * @returns {Record<string, Record<string, string | number>>} the theme
+ * rules, a fresh object per call.
  */
 export function cm6BaseTheme() {
+	const SELECTION_TINT = 'color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent)';
 	return {
-		'&': 'font-family: var(--dsw-font-mono, ui-monospace, monospace); font-size: 13px; line-height: 1.5; tab-size: 4; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);',
-		'&.cm-focused': 'outline: none;',
-		'.cm-scroller': 'font-family: var(--dsw-font-mono, ui-monospace, monospace); line-height: 1.5;',
-		'.cm-selectionBackground': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent);',
-		'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent);',
-		'.cm-gutters': 'background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); border-right: 1px solid var(--dsw-alias-border-l1);',
-		'.cm-activeLine': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);',
-		'.cm-lineNumbers': 'color: var(--dsw-alias-label-secondary);',
+		'&': {
+			background: 'var(--dsw-alias-bg-base)',
+			color: 'var(--dsw-alias-label-primary)',
+			fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)',
+			fontSize: '13px',
+			lineHeight: 1.5,
+			tabSize: 4,
+		},
+		'&.cm-focused': { outline: 'none' },
+		'.cm-scroller': { fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)', lineHeight: 1.5 },
+		'.cm-selectionBackground': { background: SELECTION_TINT },
+		'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: SELECTION_TINT },
+		'.cm-gutters': {
+			background: 'var(--dsw-alias-bg-layer-1)',
+			color: 'var(--dsw-alias-label-secondary)',
+			borderRight: '1px solid var(--dsw-alias-border-l1)',
+		},
+		'.cm-activeLine': { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)' },
+		'.cm-lineNumbers': { color: 'var(--dsw-alias-label-secondary)' },
 		// Token fontStyle decoration classes (see fontStyleClasses above):
 		// these are the classes the highlight adapter puts on token marks.
-		'.dsh-editor-cm6-tok-i': 'font-style: italic;',
-		'.dsh-editor-cm6-tok-b': 'font-weight: bold;',
-		'.dsh-editor-cm6-tok-u': 'text-decoration: underline;',
+		'.dsh-editor-cm6-tok-i': { fontStyle: 'italic' },
+		'.dsh-editor-cm6-tok-b': { fontWeight: 'bold' },
+		'.dsh-editor-cm6-tok-u': { textDecoration: 'underline' },
 	};
 }

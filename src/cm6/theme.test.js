@@ -48,17 +48,29 @@ test('fontStyleClasses returns a fresh array each call', () => {
 	assert.deepEqual(second, [TOK_ITALIC, TOK_BOLD, TOK_UNDERLINE], 'mutating one result leaves later results untouched');
 });
 
-test('cm6BaseTheme returns a plain selector → declaration object', () => {
+/** Serialize a style-object spec value the way style-mod compiles it
+ * (camelCase property keys become dashed CSS properties at generation). */
+function declarationsOf(styleObject) {
+	return Object.entries(styleObject)
+		.map(([prop, value]) => `${prop.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase())}: ${value};`)
+		.join(' ');
+}
+
+test('cm6BaseTheme returns a plain selector → style-object map (the style-mod spec format)', () => {
 	const theme = cm6BaseTheme();
 	assert.equal(typeof theme, 'object');
 	assert.ok(theme !== null && !Array.isArray(theme), 'the theme is a plain object, not an array');
 	const entries = Object.entries(theme);
 	assert.ok(entries.length > 0, 'the theme carries rules');
-	for (const [selector, declarations] of entries) {
+	for (const [selector, styleObject] of entries) {
 		assert.ok(selector.length > 0, 'every rule has a selector key');
-		assert.equal(typeof declarations, 'string', `"${selector}" maps to a declaration string`);
-		assert.ok(declarations.trim().length > 0, `"${selector}" carries declarations`);
-		assert.ok(declarations.trimEnd().endsWith(';'), `"${selector}" is a complete declaration list`);
+		assert.equal(typeof styleObject, 'object', `"${selector}" maps to a style OBJECT — declaration strings explode into invalid CSS under style-mod's for..in`);
+		assert.ok(styleObject !== null && !Array.isArray(styleObject), `"${selector}" maps to a plain style object`);
+		const keys = Object.keys(styleObject);
+		assert.ok(keys.length > 0, `"${selector}" carries at least one style property`);
+		for (const prop of keys) {
+			assert.doesNotMatch(prop, /^\d+$/, `"${selector}" property keys are CSS properties, not character indices`);
+		}
 	}
 	const gated = Object.keys(theme).filter((selector) => selector.includes('&light') || selector.includes('&dark'));
 	assert.deepEqual(gated, [], 'DSH variables switch with the app theme; the theme never gates on CM6 dark/light');
@@ -66,7 +78,9 @@ test('cm6BaseTheme returns a plain selector → declaration object', () => {
 
 test('the theme references only dsw alias and font variables (no shiki vars)', () => {
 	const allowed = /^--(?:dsw-alias-[\w-]+|dsw-font-mono|shiki-[\w-]+)$/;
-	const declarations = Object.values(cm6BaseTheme()).join('\n');
+	const declarations = Object.values(cm6BaseTheme())
+		.map((styleObject) => declarationsOf(styleObject))
+		.join('\n');
 	const referenced = [...declarations.matchAll(/--[\w-]+/g)].map((match) => match[0]);
 	assert.ok(referenced.length > 0, 'the theme references DSH variables');
 	for (const name of referenced) {
@@ -78,7 +92,7 @@ test('the theme references only dsw alias and font variables (no shiki vars)', (
 test('the content rule mirrors .dsh-editor-area font metrics and palette', () => {
 	const theme = cm6BaseTheme();
 	assert.ok('&' in theme, 'the & rule styles the editor wrapper');
-	const content = theme['&'];
+	const content = declarationsOf(theme['&']);
 	assert.match(content, /font-family: var\(--dsw-font-mono/, 'the DSH mono family is the first fallback');
 	assert.match(content, /font-size: 13px/, 'the textarea size is mirrored');
 	assert.match(content, /line-height: 1\.5/, 'the textarea line height is mirrored');
@@ -91,15 +105,15 @@ test('the scroller re-declares the font metrics the CM6 base theme hard-codes', 
 	// CM6's base theme sets monospace/1.4 on .cm-scroller, which defeats
 	// inheritance from `&`; the scroller rule is what actually mirrors the
 	// textarea metrics on the code text.
-	const scroller = cm6BaseTheme()['.cm-scroller'];
-	assert.ok(scroller !== undefined, 'the scroller rule exists');
+	const scroller = declarationsOf(cm6BaseTheme()['.cm-scroller']);
+	assert.ok(scroller.length > 0, 'the scroller rule exists');
 	assert.match(scroller, /font-family: var\(--dsw-font-mono/, 'the DSH mono family reaches the code text');
 	assert.match(scroller, /line-height: 1\.5/, 'the textarea line height reaches the code text');
 });
 
 test('the focused editor drops the CM6 base outline', () => {
-	const focused = cm6BaseTheme()['&.cm-focused'];
-	assert.ok(focused !== undefined, 'the focused wrapper rule exists');
+	const focused = declarationsOf(cm6BaseTheme()['&.cm-focused']);
+	assert.ok(focused.length > 0, 'the focused wrapper rule exists');
 	assert.match(focused, /outline: none/, 'the base theme dotted focus outline is suppressed');
 });
 
@@ -107,30 +121,51 @@ test('the selection rules repaint the selection layer with the 30% brand active 
 	const theme = cm6BaseTheme();
 	const mix = 'color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent)';
 	assert.ok(theme['.cm-selectionBackground'] !== undefined, 'drawSelection renders the .cm-selectionBackground layer');
-	assert.ok(theme['.cm-selectionBackground'].includes(mix), 'the selection layer carries the active-tint brand mix');
+	assert.match(declarationsOf(theme['.cm-selectionBackground']), new RegExp(`background: ${mix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), 'the selection layer carries the active-tint brand mix');
 	const focused = Object.entries(theme).filter(
 		([selector]) => selector.includes('cm-focused') && selector.includes('cm-selectionBackground'),
 	);
 	assert.equal(focused.length, 1, 'exactly one focused selection variant exists');
-	assert.ok(focused[0][1].includes(mix), 'the focused selection variant carries the same brand mix');
+	assert.match(declarationsOf(focused[0][1]), /background: color-mix/, 'the focused selection variant carries the same brand mix');
 });
 
 test('gutter, active line and line number rules use the alias palette', () => {
 	const theme = cm6BaseTheme();
-	assert.match(theme['.cm-gutters'], /background: var\(--dsw-alias-bg-layer-1\)/, 'the gutter sits on layer 1');
-	assert.match(theme['.cm-gutters'], /color: var\(--dsw-alias-label-secondary\)/, 'gutter text uses the secondary label');
-	assert.match(theme['.cm-gutters'], /border-right: 1px solid var\(--dsw-alias-border-l1\)/, 'the gutter separator is border-l1');
-	assert.equal(
-		theme['.cm-activeLine'],
-		'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);',
+	const gutters = declarationsOf(theme['.cm-gutters']);
+	assert.match(gutters, /background: var\(--dsw-alias-bg-layer-1\)/, 'the gutter sits on layer 1');
+	assert.match(gutters, /color: var\(--dsw-alias-label-secondary\)/, 'gutter text uses the secondary label');
+	assert.match(gutters, /border-right: 1px solid var\(--dsw-alias-border-l1\)/, 'the gutter separator is border-l1');
+	assert.match(
+		declarationsOf(theme['.cm-activeLine']),
+		/background: color-mix\(in srgb, var\(--dsw-alias-brand-primary\) 12%, transparent\);/,
 		'the active line is a faint brand wash',
 	);
-	assert.match(theme['.cm-lineNumbers'], /color: var\(--dsw-alias-label-secondary\)/, 'line numbers use the secondary label');
+	assert.match(declarationsOf(theme['.cm-lineNumbers']), /color: var\(--dsw-alias-label-secondary\)/, 'line numbers use the secondary label');
 });
 
 test('the token fontStyle classes carry their bold, italic and underline styles', () => {
 	const theme = cm6BaseTheme();
-	assert.match(theme['.dsh-editor-cm6-tok-b'], /font-weight: bold/, 'bold class sets bold weight');
-	assert.match(theme['.dsh-editor-cm6-tok-i'], /font-style: italic/, 'italic class sets italic style');
-	assert.match(theme['.dsh-editor-cm6-tok-u'], /text-decoration: underline/, 'underline class sets underline');
+	assert.match(declarationsOf(theme['.dsh-editor-cm6-tok-b']), /font-weight: bold/, 'bold class sets bold weight');
+	assert.match(declarationsOf(theme['.dsh-editor-cm6-tok-i']), /font-style: italic/, 'italic class sets italic style');
+	assert.match(declarationsOf(theme['.dsh-editor-cm6-tok-u']), /text-decoration: underline/, 'underline class sets underline');
 });
+
+test('the theme generates REAL css through the vendored style-mod (regression: the 1.0.0 string-spec mangling)', async () => {
+	// The 1.0.0 regression: style-mod's spec format is nested OBJECTS
+	// ({prop: value}); declaration-STRING values are iterated by index via
+	// `for..in`, exploding into invalid CSS bodies like `{0: d; 1: i; ...}`
+	// that the browser drops wholesale — leaving the glyph SVGs unstyled at
+	// the replaced-element default (300×150) and every wash/font class dead.
+	// This test runs the actual vendored machinery so a spec-format drift can
+	// never ship as silently-dead CSS again.
+	const { cm6 } = await import('../vendor/cm6-core.js');
+	const state = cm6.EditorState.create({ extensions: [cm6.EditorView.theme(cm6BaseTheme())] });
+	const rules = state.facet(cm6.EditorView.styleModule).map((m) => m.getRules()).join('\n');
+	assert.ok(rules.includes('dsh-editor-cm6-tok-b'), 'the token bold class rule is generated');
+	assert.doesNotMatch(rules, /\{\s*\d+:/, 'no rule body carries the per-character fingerprint of a string spec');
+	assert.match(rules, /font-size: 13px;/, 'the editor metrics compile to real declarations');
+	assert.match(rules, /font-weight: bold;/, 'the bold token style compiles to real declarations');
+	assert.match(rules, /background: var\(--dsw-alias-bg-base\);/, 'the editor surface palette compiles to real declarations');
+	assert.match(rules, /color-mix\(in srgb, var\(--dsw-alias-brand-primary\) 30%, transparent\);/, 'the selection active tint compiles to real declarations');
+});
+

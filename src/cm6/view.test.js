@@ -192,6 +192,28 @@ test('whitespace glyph widgets render glyphSvgShape SVG through the vendored Wid
 	assert.ok(text.includes('viewBox') && text.includes('yCenterEm'), 'the SVG spec geometry (viewBox, yCenterEm) is honored');
 });
 
+test('every EditorView theme spec value is a style OBJECT, never a declaration string (the 1.0.0 mangling regression)', () => {
+	// style-mod iterates spec values with for..in: a declaration STRING
+	// explodes into `{0: d; 1: i; ...}` pseudo-properties — invalid CSS the
+	// browser drops wholesale, leaving widgets unstyled (the glyph SVGs then
+	// render at the 300×150 replaced-element default). The three theme spec
+	// sites in view.js must map selectors to style OBJECTS.
+	const text = viewText();
+	for (const selector of [
+		'& .dsh-editor-cm6-glyph',
+		'& .dsh-editor-cm6-glyph svg',
+		'& .cm-content',
+		'& .dsh-editor-cm6-match-word',
+		'& .dsh-editor-cm6-match-selection',
+		'& .dsh-editor-cm6-ruler-line',
+	]) {
+		const specKey = `'${selector}':`;
+		assert.ok(text.includes(`${specKey} {`), `the "${selector}" spec maps to a style OBJECT literal`);
+		assert.ok(!text.includes(`${specKey} '`), `the "${selector}" spec must not map to a declaration STRING value`);
+	}
+	assert.ok(!/':\s*'[^']*: [^;']*/.test(text.slice(text.indexOf('SHELL_BASE_THEME'), text.indexOf('function svgAttributeName'))), 'the shell base theme carries no declaration-string values');
+});
+
 test('whitespace: the scan is WINDOWED to the viewport ± 2 lines, never a whole-document materialization (I1)', () => {
 	const text = viewText();
 	assert.ok(

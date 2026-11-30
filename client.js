@@ -7278,11 +7278,13 @@ window.__ModuleLoader__.load({
 			/** The SVG namespace the glyph widgets build their ink in. */
 			const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
-			/** The shell's own always-on styles: the match washes and the ruler ink. */
+			/** The shell's own always-on styles: the match washes and the ruler ink.
+			 * Spec values are nested style OBJECTS — declaration STRINGS explode into
+			 * invalid CSS under style-mod's for..in (the theme.js spec-format red line). */
 			const SHELL_BASE_THEME = {
-				'& .dsh-editor-cm6-match-word': 'background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent);',
-				'& .dsh-editor-cm6-match-selection': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);',
-				'& .dsh-editor-cm6-ruler-line': 'background: var(--dsw-alias-border-l1); pointer-events: none;',
+				'& .dsh-editor-cm6-match-word': { background: 'color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)' },
+				'& .dsh-editor-cm6-match-selection': { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent)' },
+				'& .dsh-editor-cm6-ruler-line': { background: 'var(--dsw-alias-border-l1)', pointerEvents: 'none' },
 			};
 
 			/** Kebab-case a shape-spec attribute key (strokeWidth → stroke-width). */
@@ -7563,14 +7565,24 @@ window.__ModuleLoader__.load({
 					/** The glyph box geometry (mirrors the DOM layer's proven shapes). */
 					function glyphTheme() {
 						return cm6.EditorView.theme({
-							'& .dsh-editor-cm6-glyph': 'display: inline-block; width: 0; height: 0; position: relative; opacity: 0.25; color: var(--dsw-alias-label-primary); pointer-events: none;',
-							'& .dsh-editor-cm6-glyph svg': 'position: absolute; width: 1ch; height: 1ch; overflow: visible;',
+							'& .dsh-editor-cm6-glyph': {
+								display: 'inline-block',
+								width: 0,
+								height: 0,
+								position: 'relative',
+								opacity: 0.25,
+								color: 'var(--dsw-alias-label-primary)',
+								pointerEvents: 'none',
+							},
+							'& .dsh-editor-cm6-glyph svg': { position: 'absolute', width: '1ch', height: '1ch', overflow: 'visible' },
 						});
 					}
 
 					/** Scroll-beyond padding: the last line can reach the pane top. */
 					function scrollBeyondTheme() {
-						return cm6.EditorView.theme({ '& .cm-content': 'padding-bottom: var(--dsh-editor-cm6-scroll-past, 19.5px);' });
+						return cm6.EditorView.theme({
+							'& .cm-content': { paddingBottom: 'var(--dsh-editor-cm6-scroll-past, 19.5px)' },
+						});
 					}
 
 					/** The ruler as a layer over the content, driven by the pure geometry. */
@@ -8148,8 +8160,16 @@ window.__ModuleLoader__.load({
 			}
 
 			/**
-			 * The base CM6 theme object — selector → declaration list, ready for
+			 * The base CM6 theme object — selector → style-object, ready for
 			 * `EditorView.theme(cm6BaseTheme())`.
+			 *
+			 * **Spec format red line:** style-mod's spec values are nested OBJECTS
+			 * (`{prop: value}` per selector — camelCase keys compile to dashed
+			 * properties). A declaration STRING value ("color: red; ...") is iterated
+			 * by `for..in` into per-character pseudo-properties and compiles to
+			 * invalid CSS bodies that the browser drops wholesale — the 1.0.0
+			 * regression that left every glyph SVG unstyled at 300×150. Values here
+			 * are objects, verified against the vendored style-mod in theme.test.js.
 			 *
 			 * `&` mirrors `.dsh-editor-area`'s font metrics and palette. CM6's base
 			 * theme hard-codes `monospace`/1.4 on `.cm-scroller`, so the scroller
@@ -8160,24 +8180,36 @@ window.__ModuleLoader__.load({
 			 * fontStyle classes get their matching declarations so the highlight
 			 * adapter's decoration classes have styles.
 			 *
-			 * @returns {Record<string, string>} the theme rules, a fresh object per
-			 * call.
+			 * @returns {Record<string, Record<string, string | number>>} the theme
+			 * rules, a fresh object per call.
 			 */
 			function cm6BaseTheme() {
+				const SELECTION_TINT = 'color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent)';
 				return {
-					'&': 'font-family: var(--dsw-font-mono, ui-monospace, monospace); font-size: 13px; line-height: 1.5; tab-size: 4; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);',
-					'&.cm-focused': 'outline: none;',
-					'.cm-scroller': 'font-family: var(--dsw-font-mono, ui-monospace, monospace); line-height: 1.5;',
-					'.cm-selectionBackground': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent);',
-					'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent);',
-					'.cm-gutters': 'background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); border-right: 1px solid var(--dsw-alias-border-l1);',
-					'.cm-activeLine': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);',
-					'.cm-lineNumbers': 'color: var(--dsw-alias-label-secondary);',
+					'&': {
+						background: 'var(--dsw-alias-bg-base)',
+						color: 'var(--dsw-alias-label-primary)',
+						fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)',
+						fontSize: '13px',
+						lineHeight: 1.5,
+						tabSize: 4,
+					},
+					'&.cm-focused': { outline: 'none' },
+					'.cm-scroller': { fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)', lineHeight: 1.5 },
+					'.cm-selectionBackground': { background: SELECTION_TINT },
+					'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: SELECTION_TINT },
+					'.cm-gutters': {
+						background: 'var(--dsw-alias-bg-layer-1)',
+						color: 'var(--dsw-alias-label-secondary)',
+						borderRight: '1px solid var(--dsw-alias-border-l1)',
+					},
+					'.cm-activeLine': { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)' },
+					'.cm-lineNumbers': { color: 'var(--dsw-alias-label-secondary)' },
 					// Token fontStyle decoration classes (see fontStyleClasses above):
 					// these are the classes the highlight adapter puts on token marks.
-					'.dsh-editor-cm6-tok-i': 'font-style: italic;',
-					'.dsh-editor-cm6-tok-b': 'font-weight: bold;',
-					'.dsh-editor-cm6-tok-u': 'text-decoration: underline;',
+					'.dsh-editor-cm6-tok-i': { fontStyle: 'italic' },
+					'.dsh-editor-cm6-tok-b': { fontWeight: 'bold' },
+					'.dsh-editor-cm6-tok-u': { textDecoration: 'underline' },
 				};
 			}
 
@@ -16246,7 +16278,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "ac71352f";
+		const BUILD_STAMP = "c0ede4b8";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */

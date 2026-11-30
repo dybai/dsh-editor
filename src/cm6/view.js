@@ -66,11 +66,13 @@ const RULER_LINE_CLASS = 'dsh-editor-cm6-ruler-line';
 /** The SVG namespace the glyph widgets build their ink in. */
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
-/** The shell's own always-on styles: the match washes and the ruler ink. */
+/** The shell's own always-on styles: the match washes and the ruler ink.
+ * Spec values are nested style OBJECTS — declaration STRINGS explode into
+ * invalid CSS under style-mod's for..in (the theme.js spec-format red line). */
 const SHELL_BASE_THEME = {
-	'& .dsh-editor-cm6-match-word': 'background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent);',
-	'& .dsh-editor-cm6-match-selection': 'background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);',
-	'& .dsh-editor-cm6-ruler-line': 'background: var(--dsw-alias-border-l1); pointer-events: none;',
+	'& .dsh-editor-cm6-match-word': { background: 'color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)' },
+	'& .dsh-editor-cm6-match-selection': { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent)' },
+	'& .dsh-editor-cm6-ruler-line': { background: 'var(--dsw-alias-border-l1)', pointerEvents: 'none' },
 };
 
 /** Kebab-case a shape-spec attribute key (strokeWidth → stroke-width). */
@@ -351,14 +353,24 @@ export function createCm6ViewFactory(cm6) {
 		/** The glyph box geometry (mirrors the DOM layer's proven shapes). */
 		function glyphTheme() {
 			return cm6.EditorView.theme({
-				'& .dsh-editor-cm6-glyph': 'display: inline-block; width: 0; height: 0; position: relative; opacity: 0.25; color: var(--dsw-alias-label-primary); pointer-events: none;',
-				'& .dsh-editor-cm6-glyph svg': 'position: absolute; width: 1ch; height: 1ch; overflow: visible;',
+				'& .dsh-editor-cm6-glyph': {
+					display: 'inline-block',
+					width: 0,
+					height: 0,
+					position: 'relative',
+					opacity: 0.25,
+					color: 'var(--dsw-alias-label-primary)',
+					pointerEvents: 'none',
+				},
+				'& .dsh-editor-cm6-glyph svg': { position: 'absolute', width: '1ch', height: '1ch', overflow: 'visible' },
 			});
 		}
 
 		/** Scroll-beyond padding: the last line can reach the pane top. */
 		function scrollBeyondTheme() {
-			return cm6.EditorView.theme({ '& .cm-content': 'padding-bottom: var(--dsh-editor-cm6-scroll-past, 19.5px);' });
+			return cm6.EditorView.theme({
+				'& .cm-content': { paddingBottom: 'var(--dsh-editor-cm6-scroll-past, 19.5px)' },
+			});
 		}
 
 		/** The ruler as a layer over the content, driven by the pure geometry. */
