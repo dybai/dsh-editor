@@ -330,6 +330,40 @@ test('the revert-rejection guard: an observer revert of a fresh machine write is
 	assert.ok(applyEditAt > onEditSpan.indexOf('text === write.before'), 'the report path sits AFTER the revert rejection');
 });
 
+test('NO React hook is ever called inside an effect callback (the React #321 blank-tab regression)', () => {
+	// The revert-rejection ref was once declared with React.useRef inside
+	// the view-create effect callback. A hook called while an effect runs
+	// (not during render) throws React error #321, the render fails, the
+	// host error boundary blanks the whole editor tab. This audit walks
+	// every effect callback span and forbids hook calls inside.
+	const text = componentText();
+	const hookCall = /React\.(useState|useRef|useMemo|useCallback|useSyncExternalStore)\(/g;
+	// Walk every `useLayoutEffectSafe(() => {` / `React.useEffect(() => {`
+	// span and assert the callback body contains no hook calls.
+	const spans = [];
+	const re = /(?:useLayoutEffectSafe|React\.useEffect)\(\(\) => \{/g;
+	let m;
+	while ((m = re.exec(text)) !== null) {
+		let depth = 1;
+		let i = re.lastIndex;
+		while (depth > 0 && i < text.length) {
+			if (text[i] === '{') depth++;
+			else if (text[i] === '}') depth--;
+			i++;
+		}
+		spans.push({ start: m.index, end: i, head: text.slice(m.index, m.index + 30) });
+	}
+	assert.ok(spans.length >= 3, `expected at least 3 effect callbacks (found ${spans.length})`);
+	const offenders = [];
+	for (const span of spans) {
+		const body = text.slice(span.start, span.end);
+		let hm;
+		const local = new RegExp(hookCall.source, 'g');
+		while ((hm = local.exec(body)) !== null) offenders.push({ at: span.start + hm.index, call: hm[1] });
+	}
+	assert.deepEqual(offenders, [], `hooks called inside effect callbacks: ${JSON.stringify(offenders)}`);
+});
+
 test('the mirror effect ALWAYS ends with the catch-up repaint (the active-line duty)', () => {
 	const text = componentText();
 	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');

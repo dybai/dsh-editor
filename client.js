@@ -9099,6 +9099,14 @@ window.__ModuleLoader__.load({
 					// hard stop that prevents the infinite destroy/recreate loop when
 					// every machine write gets reverted.
 					const convergeTotalRef = React.useRef(0);
+					// THE REVERT-REJECTION state: the machine's most recent write,
+					// with the document it replaced. CM6's DOM observer can revert a
+					// programmatic write when a stale browser-mutation context is
+					// pending (the polluted-era view state) — the revert arrives as
+					// a REAL doc-change transaction AFTER the mirroring flag disarms
+					// and used to be reported as a USER edit, poisoning the machine
+					// draft with the pre-write content (the reload-mix loop).
+					const lastMachineWriteRef = React.useRef(null);
 
 					// Ref-during-render (the mode-code-highlight.js:74 pattern): the
 					// async continuations and per-dispatch callbacks read the LIVE
@@ -9247,14 +9255,6 @@ window.__ModuleLoader__.load({
 						// the surface (a remounted view walks once more, never a
 						// stale hit).
 						let activeLineMemo = { signature: '', text: null, ranges: [] };
-						// THE REVERT-REJECTION state: the machine's most recent write,
-						// with the document it replaced. CM6's DOM observer can revert a
-						// programmatic write when a stale browser-mutation context is
-						// pending (the polluted-era view state) — the revert arrives as
-						// a REAL doc-change transaction AFTER the mirroring flag disarms
-						// and used to be reported as a USER edit, poisoning the machine
-						// draft with the pre-write content (the reload-mix loop).
-						const lastMachineWriteRef = React.useRef(null);
 						const deps = {
 							onEdit: (text) => {
 								// The session eats every doc change — user edits AND
@@ -16485,7 +16485,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "02cf0873";
+		const BUILD_STAMP = "7ebc0d5b";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
