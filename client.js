@@ -7973,6 +7973,10 @@ window.__ModuleLoader__.load({
 							};
 						},
 					};
+					// Multiple keep-mounted tabs each hold a host handle; the window-level
+					// alias points at the most recently mounted instance (fine for the
+					// single-tab diagnosis flow).
+					window.__dshEditorDebug = host.__dshEditorDebug;
 
 					const reportScroll = () => {
 						if (typeof deps.onScroll !== 'function') return;
@@ -16336,7 +16340,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "b8e4dedb";
+		const BUILD_STAMP = "4f157164";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */

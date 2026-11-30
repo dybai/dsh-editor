@@ -761,6 +761,10 @@ export function createCm6ViewFactory(cm6) {
 				};
 			},
 		};
+		// Multiple keep-mounted tabs each hold a host handle; the window-level
+		// alias points at the most recently mounted instance (fine for the
+		// single-tab diagnosis flow).
+		window.__dshEditorDebug = host.__dshEditorDebug;
 
 		const reportScroll = () => {
 			if (typeof deps.onScroll !== 'function') return;
