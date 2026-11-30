@@ -7912,6 +7912,14 @@ window.__ModuleLoader__.load({
 								decorationPlugin,
 								lineNumbersComp.of(currentPlan.lineNumbers === true ? cm6.lineNumbers() : []),
 								activeLineComp.of(currentPlan.activeLine === true ? activeLinePlugin : []),
+								// TEMPORARY DIAGNOSTIC (the glyph-desync investigation —
+								// REMOVE once the foreign writer is identified): route
+								// every CM6 internal exception through the console with
+								// its stack, so the FIRST throw names its thrower.
+								cm6.EditorView.exceptionSink.of((error) => {
+									console.error('[dsh-editor-cm6 exception]', error);
+									host.__dshEditorDebug.lastException = String((error && error.stack) || error);
+								}),
 								wrapComp.of(currentPlan.wrap === true ? cm6.EditorView.lineWrapping : []),
 								whitespaceComp.of(anyWhitespace(currentPlan.whitespace) ? glyphTheme() : []),
 								rulerComp.of(currentPlan.ruler.enabled === true ? rulerLayerExtension() : []),
@@ -7925,6 +7933,46 @@ window.__ModuleLoader__.load({
 					// Measure the pad once now (an already-laid-out host answers immediately;
 					// a hidden one keeps the rule's fallback until the first geometry change).
 					syncScrollBeyondPad(view);
+
+					// TEMPORARY DIAGNOSTIC (the glyph-desync investigation — REMOVE once
+					// the foreign writer is identified): a console handle exposing the
+					// live DOM↔document sync state. The maintainer runs
+					// `__dshEditorDebug.check()` in DevTools and pastes the result.
+					host.__dshEditorDebug = {
+						view,
+						doc: () => view.state.doc.toString(),
+						selection: () => view.state.selection.main,
+						domLines: () => [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent),
+						check() {
+							const docLines = view.state.doc.toString().split('\n');
+							const domLines = [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent);
+							const firstDiff = docLines.findIndex((line, i) => domLines[i] !== line);
+							const foreign = [];
+							view.contentDOM.querySelectorAll('.cm-line').forEach((line, lineIndex) => {
+								for (const node of line.childNodes) {
+									const className = node.nodeType === 1 ? String(node.className || '') : '';
+									const isCM = node.nodeType === 1 && (className.startsWith('cm-') || className.startsWith('dsh-editor-cm6'));
+									if (node.nodeType === 1 && !isCM) {
+										foreign.push({ line: lineIndex, class: className, text: (node.textContent || '').slice(0, 40), html: (node.outerHTML || '').slice(0, 120) });
+									}
+									if (node.nodeType === 1 && className === 'dsh-editor-cm6-glyph' && (node.textContent || '').length > 0) {
+										foreign.push({ line: lineIndex, class: 'glyph-with-text', text: node.textContent.slice(0, 20) });
+									}
+								}
+							});
+							return {
+								docLines: docLines.length,
+								domLines: domLines.length,
+								docLength: view.state.doc.length,
+								domTextLength: view.contentDOM.textContent.length,
+								firstDiffLine: firstDiff === -1 ? null : firstDiff,
+								firstDiffDoc: firstDiff === -1 ? null : docLines[firstDiff].slice(0, 90),
+								firstDiffDom: firstDiff === -1 ? null : domLines[firstDiff].slice(0, 90),
+								foreignNodes: foreign,
+								lastException: this.lastException || null,
+							};
+						},
+					};
 
 					const reportScroll = () => {
 						if (typeof deps.onScroll !== 'function') return;
@@ -16288,7 +16336,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "77376e07";
+		const BUILD_STAMP = "b8e4dedb";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
