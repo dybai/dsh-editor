@@ -54,6 +54,29 @@ test('keymap red line: the self-managed combos never enter the CM6 keymap', () =
 	assert.ok(!text.includes('stopPropagation'), 'no stopPropagation anywhere — keydown must keep bubbling to the framework root');
 });
 
+test('tokenEntries releases NOTHING from a stale session (the reload-mix root)', () => {
+	// After a doc change the transaction rebuilds decorations BEFORE
+	// feedSession catches up. Building token ranges from the stale line
+	// model against the NEW doc produced out-of-range ranges — the
+	// RangeSetBuilder threw inside the mirror's dispatch, the transaction
+	// died, and the machine write (the reload's clean text) was silently
+	// lost. The guard: a session tokenized against a different text
+	// releases nothing; the progressive repaint rebuilds when the fresh
+	// session arrives.
+	const text = viewText();
+	const fnAt = text.indexOf('function tokenEntries(view)');
+	assert.ok(fnAt !== -1, 'tokenEntries was found');
+	const fn = text.slice(fnAt, text.indexOf('\n\t\t}', fnAt) + 5);
+	assert.ok(
+		fn.includes("session.text !== doc.toString()"),
+		'tokenEntries guards on the session text matching the live doc'
+	);
+	assert.ok(
+		fn.indexOf("session.text !== doc.toString()") < fn.indexOf('doc.lineAt(view.viewport.from)'),
+		'the guard runs before any line-model consumption'
+	);
+});
+
 test('keymap: exactly the Tab/Shift-Tab indent bindings plus the vendored history/default keymaps', () => {
 	const text = viewText();
 	assert.ok(text.includes("key: 'Tab'"), 'an explicit Tab indent binding exists');

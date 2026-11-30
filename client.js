@@ -7640,6 +7640,17 @@ window.__ModuleLoader__.load({
 						if (session.degraded === true || session.idle === true) return [];
 						if (Array.isArray(session.lines) !== true || session.lines.length === 0) return [];
 						const doc = view.state.doc;
+						// THE STALE-SESSION GUARD (the reload-mix root): the session is
+						// the ENGINE's tokenization of a PREVIOUS text. After a doc
+						// change (a machine write, a reload) the transaction rebuilds
+						// decorations BEFORE feedSession catches up — building mark
+						// ranges from the stale line model against the NEW doc produced
+						// out-of-range ranges, the RangeSetBuilder threw INSIDE the
+						// mirror's dispatch, the transaction died, and the machine
+						// write was silently lost (polluted content survived every
+						// 重新加载). A stale session releases nothing; the progressive
+						// repaint rebuilds the tokens when the fresh session arrives.
+						if (typeof session.text === 'string' && session.text !== doc.toString()) return [];
 						const fromLine = doc.lineAt(view.viewport.from).number - 1;
 						// R6: the ceiling is consumed EXCLUSIVELY — decorate [fromLine, ceiling).
 						// lastLine is the viewport's exclusive line end, so a fully-tokenized
@@ -9428,8 +9439,12 @@ window.__ModuleLoader__.load({
 							try {
 								surface.handle.setContent(text, selection);
 								lastTextRef.current = text;
-							} catch {
-								// a failing machine mirror never breaks the component
+							} catch (error) {
+								// a failing machine mirror never breaks the component —
+								// but it must be VISIBLE: a silent failure left the view
+								// permanently diverged from the machine (the reload-mix
+								// family) with no trace anywhere.
+								console.warn('[dsh-editor-cm6 machine content mirror failed]', error);
 							} finally {
 								mirroringRef.current = false;
 							}
@@ -16400,7 +16415,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "f5bd4332";
+		const BUILD_STAMP = "de89d1d0";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */

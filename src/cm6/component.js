@@ -678,8 +678,12 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 				try {
 					surface.handle.setContent(text, selection);
 					lastTextRef.current = text;
-				} catch {
-					// a failing machine mirror never breaks the component
+				} catch (error) {
+					// a failing machine mirror never breaks the component —
+					// but it must be VISIBLE: a silent failure left the view
+					// permanently diverged from the machine (the reload-mix
+					// family) with no trace anywhere.
+					console.warn('[dsh-editor-cm6 machine content mirror failed]', error);
 				} finally {
 					mirroringRef.current = false;
 				}

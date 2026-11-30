@@ -428,6 +428,17 @@ export function createCm6ViewFactory(cm6) {
 			if (session.degraded === true || session.idle === true) return [];
 			if (Array.isArray(session.lines) !== true || session.lines.length === 0) return [];
 			const doc = view.state.doc;
+			// THE STALE-SESSION GUARD (the reload-mix root): the session is
+			// the ENGINE's tokenization of a PREVIOUS text. After a doc
+			// change (a machine write, a reload) the transaction rebuilds
+			// decorations BEFORE feedSession catches up — building mark
+			// ranges from the stale line model against the NEW doc produced
+			// out-of-range ranges, the RangeSetBuilder threw INSIDE the
+			// mirror's dispatch, the transaction died, and the machine
+			// write was silently lost (polluted content survived every
+			// 重新加载). A stale session releases nothing; the progressive
+			// repaint rebuilds the tokens when the fresh session arrives.
+			if (typeof session.text === 'string' && session.text !== doc.toString()) return [];
 			const fromLine = doc.lineAt(view.viewport.from).number - 1;
 			// R6: the ceiling is consumed EXCLUSIVELY — decorate [fromLine, ceiling).
 			// lastLine is the viewport's exclusive line end, so a fully-tokenized
