@@ -9411,6 +9411,18 @@ window.__ModuleLoader__.load({
 						} catch {
 							// a torn-down surface falls back to the ref
 						}
+						// TEMPORARY DIAGNOSTIC (the reload-oscillation hunt — REMOVE with
+						// the rest of the investigation scaffolding): fingerprint every
+						// mirror run's machine text vs live doc text.
+						try {
+							const __fp = (s) => { let hsh = 0; for (let i = 0; i < s.length; i++) { hsh = ((hsh << 5) - hsh + s.charCodeAt(i)) | 0; } return `${s.length}@${(hsh >>> 0).toString(16).slice(0, 6)}`; };
+							const __tabs = (s) => (s.match(/\t/g) || []).length;
+							(window.__mirrorLog = window.__mirrorLog || []).push({
+								t: Date.now(),
+								machine: `${__fp(text)} tabs=${__tabs(text)}`,
+								applied: `${__fp(applied)} tabs=${__tabs(applied)}`,
+							});
+						} catch { /* diagnostics never break the mirror */ }
 						if (text !== applied) {
 							mirroringRef.current = true;
 							try {
@@ -16388,7 +16400,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "942128c3";
+		const BUILD_STAMP = "f5bd4332";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
