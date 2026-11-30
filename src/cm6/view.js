@@ -261,50 +261,54 @@ export function createCm6ViewFactory(cm6) {
 	}
 
 	/**
-	 * The whitespace glyph widget. A replace glyph (tab, CRLF) centers its
-	 * SVG over its own box of `advanceCh` character cells; a point glyph
-	 * (space, line end) is zero-advance and paints over the cell that
-	 * follows its insertion point. Both honor the shape spec's vertical
-	 * center (yCenterEm above the text baseline).
+	 * The whitespace glyph layer marker: an absolutely-positioned span
+	 * painted OVER the whitespace position (never inserted into the text
+	 * flow). Carries the glyph char and the optional advance width for
+	 * tab/CR replaces. Drawn by the glyph layer's marker system.
 	 */
-	class GlyphWidget extends cm6.WidgetType {
-		constructor(glyph, advanceCh) {
-			super();
+	class GlyphPaintMarker {
+		constructor(ownerDoc, glyph, left, top, widthPx) {
+			this.ownerDoc = ownerDoc;
 			this.glyph = glyph;
-			this.advanceCh = advanceCh;
+			this.left = left;
+			this.top = top;
+			this.widthPx = widthPx;
+			this.shape = glyphSvgShape(glyph);
 		}
 
 		eq(other) {
-			return other instanceof GlyphWidget && other.glyph === this.glyph && other.advanceCh === this.advanceCh;
+			return other instanceof GlyphPaintMarker && other.glyph === this.glyph && other.left === this.left && other.top === this.top && other.widthPx === this.widthPx;
 		}
 
-		toDOM(view) {
-			const doc = view.dom.ownerDocument;
-			const box = doc.createElement('span');
-			box.className = GLYPH_CLASS;
-			// The glyphs sit at line-end caret positions — the most fragile
-			// spot of a contenteditable surface. Without this attribute the
-			// browser can place the caret (and typed/IME/composition text)
-			// inside the widget span; CM6 ignores widget-internal mutations
-			// BY DESIGN, so that text would stay in the DOM forever without
-			// entering the document — the DOM↔doc desync behind the
-			// "Invalid position 255 in document of length 245" throws.
-			// contenteditable=false makes the box an atomic node: the caret
-			// can only land before or after it, never inside.
-			box.setAttribute('contenteditable', 'false');
-			const shape = glyphSvgShape(this.glyph);
-			if (shape === null) {
-				box.textContent = this.glyph;
-				return box;
+		draw() {
+			const dom = this.ownerDoc.createElement('span');
+			dom.className = GLYPH_CLASS;
+			dom.style.left = this.left + 'px';
+			dom.style.top = this.top + 'px';
+			if (this.widthPx !== null && this.widthPx !== undefined) dom.style.width = this.widthPx + 'px';
+			if (this.shape !== null) {
+				const svg = buildGlyphSvg(this.ownerDoc, this.shape);
+				const centered = this.widthPx !== null && this.widthPx !== undefined;
+				svg.style.left = centered ? '50%' : '0';
+				svg.style.top = '0';
+				svg.style.transform = `translate(${centered ? '-50%' : '0'}, calc(-50% - ${this.shape.yCenterEm}em))`;
+				dom.appendChild(svg);
+			} else {
+				dom.textContent = this.glyph;
 			}
-			const svg = buildGlyphSvg(doc, shape);
-			const centered = this.advanceCh !== null;
-			svg.style.left = centered ? '50%' : '0';
-			svg.style.top = '0';
-			svg.style.transform = `translate(${centered ? '-50%' : '0'}, calc(-50% - ${shape.yCenterEm}em))`;
-			box.appendChild(svg);
-			if (centered) box.style.width = `${this.advanceCh}ch`;
-			return box;
+			return dom;
+		}
+
+		update(dom, oldMarker) {
+			if (!oldMarker.eq(this)) return false;
+			this.place(dom);
+			return true;
+		}
+
+		place(dom) {
+			dom.style.left = this.left + 'px';
+			dom.style.top = this.top + 'px';
+			if (this.widthPx !== null && this.widthPx !== undefined) dom.style.width = this.widthPx + 'px';
 		}
 	}
 
@@ -493,86 +497,51 @@ export function createCm6ViewFactory(cm6) {
 			return [...plugin.matchWordEntries, ...plugin.matchSelectionEntries];
 		}
 
-		/** Whitespace glyphs: point widgets and replace widgets per descriptor. */
-		function whitespaceEntries(view, window) {
-			const show = currentPlan.whitespace;
-			if (anyWhitespace(show) !== true) return [];
-			const doc = view.state.doc;
-			// Windowed scan (I1): mirror the DOM layer's windowed
-			// semantics — the pure core's descriptor production stays
-			// untouched, but the text it scans is the WINDOW's lines,
-			// joined through the doc's own line API (`doc.line(n).text`
-			// per line) instead of a whole-document materialization. The
-			// shell owns the windowing: it shifts the slice-local offsets
-			// back into document coordinates. The window's LAST line
-			// reads as the slice's last line to the core (no break glyph)
-			// — it sits 2 rows past the viewport, so it is never rendered;
-			// a scroll re-windows and the line paints its glyph as it
-			// becomes interior.
-			let slice = '';
-			for (let line = window.first; line <= window.last; line += 1) {
-				if (line > window.first) slice += '\n';
-				slice += doc.line(line).text;
-			}
-			const base = doc.line(window.first).from;
-			const descriptors = deps.whitespaceDecorationDescriptors({ text: slice, show });
-			const entries = [];
-			for (const descriptor of descriptors) {
-				// Replace glyph: a tab spans its widthCols cells; the CRLF
-				// glyph replaces the carriage byte with one cell (Task 7 handoff).
-				const replace = descriptor.to > descriptor.from;
-				const advance = replace ? (Number.isFinite(descriptor.widthCols) ? descriptor.widthCols : 1) : null;
-				entries.push({
-					layer: 2,
-					deco: replace
-						? cm6.Decoration.replace({ widget: new GlyphWidget(descriptor.glyph, advance) })
-						: cm6.Decoration.widget({ widget: new GlyphWidget(descriptor.glyph, null), side: 1 }),
-					from: descriptor.from + base,
-					to: descriptor.to + base,
-				});
-			}
-			return entries;
-		}
-
 		/**
-		 * Rebuild the merged decoration set: one RangeSetBuilder fed with the
-		 * token, match and whitespace layers in (from, startSide, to, layer)
-		 * order, so a match wash and a token ink at the same range coexist as
-		 * separate decorations and token ink wins exact ties. Whitespace is
-		 * WINDOWED (I1): the scan covers the viewport ± 2 lines, so its cache
-		 * keys on the doc, the switches AND the window — a doc change or a
-		 * viewport move rescans the visible slice, everything else reuses the
-		 * cached entries.
+		 * The whitespace glyph painting layer (replaces the old inline-widget
+		 * approach): glyphs are ABSOLUTE-POSITIONED OVERLAYS painted over
+		 * the whitespace characters — the whitespace chars stay in the doc
+		 * untouched, no glyph DOM ever enters the text flow, and the
+		 * DOM↔doc desync class is structurally impossible. The layer
+		 * iterates the visible .cm-line divs (which CM6 keeps in sync with
+		 * the viewport), computes the glyph positions per line via the
+		 * pure core + the live char measurements, and returns the paint
+		 * markers.
 		 */
-		function rebuildDecorations(view, plugin, refresh) {
-			const entries = [];
-			for (const entry of tokenEntries(view)) entries.push(entry);
-			if (refresh.word || refresh.selection) plugin.matchEntries = matchEntries(view, plugin, refresh);
-			for (const entry of plugin.matchEntries) entries.push(entry);
-			const wsKey = `${currentPlan.whitespace.spaces}|${currentPlan.whitespace.tabs}|${currentPlan.whitespace.newlines}`;
-			const wsWindow = whitespaceWindow(view);
-			const wsWindowKey = `${wsWindow.first}:${wsWindow.last}`;
-			if (plugin.wsDoc !== view.state.doc || plugin.wsKey !== wsKey || plugin.wsWindowKey !== wsWindowKey) {
-				plugin.wsDoc = view.state.doc;
-				plugin.wsKey = wsKey;
-				plugin.wsWindowKey = wsWindowKey;
-				plugin.wsEntries = whitespaceEntries(view, wsWindow);
-			}
-			for (const entry of plugin.wsEntries) entries.push(entry);
-			entries.sort(byPosition);
-			const builder = new cm6.RangeSetBuilder();
-			for (const entry of entries) builder.add(entry.from, entry.to, entry.deco);
-			return builder.finish();
+		function glyphLayerExtension() {
+			return cm6.layer({
+				above: true,
+				class: 'dsh-editor-cm6-glyph-layer',
+				update: () => true,
+				markers: (view) => {
+					const show = currentPlan.whitespace;
+					if (anyWhitespace(show) !== true) return [];
+					const cw = measureCharWidth(view.dom);
+					const originLeft = measureTextOrigin(view);
+					const ownerDoc = view.dom.ownerDocument;
+					const out = [];
+					const lineDivs = view.contentDOM.querySelectorAll('.cm-line');
+					lineDivs.forEach((div) => {
+						let pos;
+						try { pos = view.posAtDOM(div, 0); } catch { return; }
+						const lineObj = view.state.doc.lineAt(pos);
+						const descriptors = deps.whitespaceDecorationDescriptors({ text: lineObj.text, show });
+						const lineTop = div.getBoundingClientRect().top - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
+						for (const d of descriptors) {
+							const left = originLeft + d.from * cw;
+							const widthPx = d.widthCols !== undefined ? d.widthCols * cw : null;
+							out.push(new GlyphPaintMarker(ownerDoc, d.glyph, left, lineTop, widthPx));
+						}
+					});
+					return out;
+				},
+			});
 		}
 
-		/** The merged token/match/whitespace decoration plugin. */
+		/** The merged token/match decoration plugin (whitespace moved to the glyph layer). */
 		const decorationPlugin = cm6.ViewPlugin.fromClass(
 			class {
 				constructor(view) {
-					this.wsDoc = null;
-					this.wsKey = '';
-					this.wsWindowKey = '';
-					this.wsEntries = [];
 					this.matchEntries = [];
 					this.matchWordEntries = [];
 					this.matchSelectionEntries = [];
@@ -583,13 +552,10 @@ export function createCm6ViewFactory(cm6) {
 					this.matchEnd = -1;
 					this.matchWordKey = null;
 					this.matchSelectionKey = null;
-					this.decorations = rebuildDecorations(view, this, { word: true, selection: true });
+					this.decorations = this.rebuildDecorations(view, { word: true, selection: true });
 				}
 
 				update(update) {
-					// TEMPORARY DIAGNOSTIC (the glyph-desync investigation — REMOVE
-					// once the foreign writer is identified): catch+log any throw
-					// from the decoration rebuild with its full stack.
 					try {
 						this.updateInner(update);
 					} catch (error) {
@@ -600,7 +566,6 @@ export function createCm6ViewFactory(cm6) {
 				}
 
 				updateInner(update) {
-
 					// Pane resizes ride the existing measure cycle: a geometry change
 					// re-syncs the scroll-past-end pad before the decorations rebuild.
 					if (update.geometryChanged) syncScrollBeyondPad(update.view);
@@ -608,19 +573,6 @@ export function createCm6ViewFactory(cm6) {
 					const range = update.view.state.selection.main;
 					const start = Math.min(range.from, range.to);
 					const end = Math.max(range.from, range.to);
-					// The per-layer match signature (I2): the DOM seam's
-					// signature-dedupe discipline — a layer recomputes when its
-					// inputs move (the doc, the selection, its own switch), and a
-					// viewport change joins ONLY for a layer whose cached result
-					// is viewport-restricted. The core's return carries the
-					// descriptor arrays only (its cap flags are internal), so the
-					// restriction is inferred conservatively from the cached
-					// result's own geometry: the core's viewport fallback slices
-					// exactly the viewport span it was handed, so a result that
-					// reaches OUTSIDE that span proves the layer ignored the
-					// viewport (under cap, doc-global), while an empty or
-					// viewport-contained result is ambiguous and recomputes — the
-					// pre-fix behavior, never a missed repaint.
 					const inputsMoved = this.matchDoc !== doc || this.matchStart !== start || this.matchEnd !== end;
 					const wordKey = currentPlan.matchHighlight.word === true;
 					const selectionKey = currentPlan.matchHighlight.selection === true;
@@ -639,7 +591,20 @@ export function createCm6ViewFactory(cm6) {
 					this.matchEnd = end;
 					this.matchWordKey = wordKey;
 					this.matchSelectionKey = selectionKey;
-					this.decorations = rebuildDecorations(update.view, this, refresh);
+					this.decorations = this.rebuildDecorations(update.view, refresh);
+				}
+
+				rebuildDecorations(view, refresh) {
+					const entries = [];
+					for (const entry of tokenEntries(view)) entries.push(entry);
+					if (refresh.word || refresh.selection) {
+						this.matchEntries = matchEntries(view, this, refresh);
+					}
+					for (const entry of this.matchEntries) entries.push(entry);
+					entries.sort(byPosition);
+					const builder = new cm6.RangeSetBuilder();
+					for (const entry of entries) builder.add(entry.from, entry.to, entry.deco);
+					return builder.finish();
 				}
 			},
 			{ decorations: (plugin) => plugin.decorations }
@@ -723,7 +688,7 @@ export function createCm6ViewFactory(cm6) {
 						host.__dshEditorDebug.lastException = String((error && error.stack) || error);
 					}),
 					wrapComp.of(currentPlan.wrap === true ? cm6.EditorView.lineWrapping : []),
-					whitespaceComp.of(anyWhitespace(currentPlan.whitespace) ? glyphTheme() : []),
+					whitespaceComp.of(anyWhitespace(currentPlan.whitespace) ? glyphLayerExtension() : []),
 					rulerComp.of(currentPlan.ruler.enabled === true ? rulerLayerExtension() : []),
 					scrollBeyondComp.of(currentPlan.scrollBeyondLastLine === true ? scrollBeyondTheme() : []),
 					indentComp.of(cm6.indentUnit.of(indentUnitOf(currentPlan.indent))),
@@ -827,7 +792,7 @@ export function createCm6ViewFactory(cm6) {
 					lineNumbersComp.reconfigure(currentPlan.lineNumbers === true ? cm6.lineNumbers() : []),
 					activeLineComp.reconfigure(currentPlan.activeLine === true ? activeLinePlugin : []),
 					wrapComp.reconfigure(currentPlan.wrap === true ? cm6.EditorView.lineWrapping : []),
-					whitespaceComp.reconfigure(anyWhitespace(currentPlan.whitespace) ? glyphTheme() : []),
+					whitespaceComp.reconfigure(anyWhitespace(currentPlan.whitespace) ? glyphLayerExtension() : []),
 					rulerComp.reconfigure(currentPlan.ruler.enabled === true ? rulerLayerExtension() : []),
 					scrollBeyondComp.reconfigure(currentPlan.scrollBeyondLastLine === true ? scrollBeyondTheme() : []),
 					indentComp.reconfigure(cm6.indentUnit.of(indentUnitOf(currentPlan.indent))),

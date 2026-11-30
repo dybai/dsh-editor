@@ -175,36 +175,25 @@ test('R6: token decorations consume the ceiling as an EXCLUSIVE bound behind the
 
 /* ------------------------------------------ decoration assembly -- */
 
-test('decoration assembly: one ViewPlugin merges token/match/whitespace through one RangeSetBuilder', () => {
+test('decoration assembly: token marks, match marks, active line, and the glyph layer each build their decoration family', () => {
 	const text = viewText();
 	assert.ok(text.includes('cm6.ViewPlugin.fromClass'), 'the decoration work lives in a ViewPlugin');
-	assert.ok(text.includes('cm6.RangeSetBuilder'), 'the three layers merge through one RangeSetBuilder');
-	for (const family of ['cm6.Decoration.mark', 'cm6.Decoration.widget', 'cm6.Decoration.replace', 'cm6.Decoration.line', 'cm6.Decoration.set']) {
+	assert.ok(text.includes('cm6.RangeSetBuilder'), 'token and match merge through one RangeSetBuilder');
+	assert.ok(text.includes('cm6.layer('), 'the glyph layer is a cm6.layer extension');
+	for (const family of ['cm6.Decoration.mark', 'cm6.Decoration.line', 'cm6.Decoration.set']) {
 		assert.ok(text.includes(family), `${family} builds its decoration family`);
 	}
+	assert.ok(!text.includes('cm6.Decoration.widget'), 'no inline widgets — glyphs are painted by the layer, never inserted into the text flow');
+	assert.ok(!text.includes('cm6.Decoration.replace'), 'no replace decorations — whitespace chars stay in the doc untouched');
 });
 
-test('whitespace glyph widgets render glyphSvgShape SVG through the vendored WidgetType', () => {
+test('whitespace glyphs paint via a cm6.layer with glyphSvgShape SVGs — never inline widgets (the DOM↔doc desync fix)', () => {
 	const text = viewText();
-	assert.ok(text.includes('extends cm6.WidgetType'), 'the glyph widget subclasses the vendored WidgetType');
-	assert.ok(text.includes('toDOM(view)'), 'the widget implements toDOM');
+	assert.ok(text.includes('dsh-editor-cm6-glyph-layer'), 'the glyph painting layer exists');
+	assert.ok(!text.includes('GlyphWidget'), 'the inline GlyphWidget is gone — glyphs are painted, never inserted');
+	assert.ok(!text.includes('cm6.WidgetType'), 'no vendored WidgetType usage — the layer paints overlays');
 	assert.ok(text.includes('glyphSvgShape('), 'the SVG shapes come from the whitespace pure core');
 	assert.ok(text.includes('viewBox') && text.includes('yCenterEm'), 'the SVG spec geometry (viewBox, yCenterEm) is honored');
-});
-
-test('widget DOM is contenteditable=false — the browser must never write text into widget spans (the DOM↔doc desync regression)', () => {
-	// The glyphs sit exactly at line-end caret positions, the most fragile
-	// spot of a contenteditable surface. Without contenteditable=false the
-	// browser places the caret (and typed/IME/composition text) inside the
-	// widget span; CM6 ignores widget-internal mutations BY DESIGN, so that
-	// text stays in the DOM forever without ever entering the document —
-	// the DOM↔doc desync that made posAtCoords throw
-	// "Invalid position 255 in document of length 245".
-	const text = viewText();
-	assert.ok(
-		text.includes("box.setAttribute('contenteditable', 'false')"),
-		'the glyph widget box is marked contenteditable=false at toDOM time',
-	);
 });
 
 test('every EditorView theme spec value is a style OBJECT, never a declaration string (the 1.0.0 mangling regression)', () => {
@@ -229,33 +218,17 @@ test('every EditorView theme spec value is a style OBJECT, never a declaration s
 	assert.ok(!/':\s*'[^']*: [^;']*/.test(text.slice(text.indexOf('SHELL_BASE_THEME'), text.indexOf('function svgAttributeName'))), 'the shell base theme carries no declaration-string values');
 });
 
-test('whitespace: the scan is WINDOWED to the viewport ± 2 lines, never a whole-document materialization (I1)', () => {
+test('whitespace glyphs paint per visible line — never a whole-document materialization (I1)', () => {
 	const text = viewText();
-	assert.ok(
-		text.includes('function whitespaceWindow('),
-		"the windowing helper exists (the DOM layer's visibleWindow margin convention)"
-	);
-	assert.ok(text.includes('doc.lineAt(view.viewport.from).number - 2'), 'the window widens the viewport by 2 lines above');
-	assert.ok(text.includes('doc.lineAt(view.viewport.to).number + 2'), 'the window widens the viewport by 2 lines below');
-	const wsAt = text.indexOf('function whitespaceEntries(');
-	assert.ok(wsAt !== -1, 'the whitespace entry builder was found');
-	// Both functions are nested inside the factory (tab-indented closing
-	// braces) — slice to the two-tab close, not a column-0 one.
-	const ws = text.slice(wsAt, text.indexOf('\n\t\t}\n', wsAt));
-	assert.ok(ws.includes('doc.line(line).text'), 'the scan iterates the doc line API per visible line');
-	assert.ok(!ws.includes('view.state.doc.toString()'), 'the whitespace scan never materializes the whole document');
-	assert.ok(
-		ws.includes('descriptor.from + base'),
-		'slice-local offsets shift back into document coordinates (the descriptor math stays in the core)'
-	);
-	// Rebuild when the viewport OR the doc changes: the ws cache keys on
-	// the window too, not just the doc identity.
-	const rebuildAt = text.indexOf('function rebuildDecorations(');
-	const rebuild = text.slice(rebuildAt, text.indexOf('\n\t\t}\n', rebuildAt));
-	assert.ok(
-		rebuild.includes('plugin.wsWindowKey !== wsWindowKey'),
-		'the whitespace cache re-keys on the window — a viewport move rescans the visible slice'
-	);
+	assert.ok(text.includes('dsh-editor-cm6-glyph-layer'), 'the glyph painting layer exists');
+	// The layer iterates the VISIBLE .cm-line divs (CM6's own viewport
+	// virtualization bounds the work) — never a whole-document toString.
+	const layerAt = text.indexOf('function glyphLayerExtension()');
+	assert.ok(layerAt !== -1, 'the glyph layer extension was found');
+	const layer = text.slice(layerAt, text.indexOf('\n\t\t}\n', layerAt));
+	assert.ok(layer.includes("view.contentDOM.querySelectorAll('.cm-line')"), 'the layer iterates the visible line divs');
+	assert.ok(!layer.includes('view.state.doc.toString()'), 'the glyph layer never materializes the whole document');
+	assert.ok(layer.includes('lineObj.text'), 'the glyph positions compute from the doc line API per visible line');
 });
 
 test('the ruler rides the vendored layer() primitive with the measured char width and its fallback', () => {
