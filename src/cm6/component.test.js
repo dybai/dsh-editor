@@ -250,7 +250,7 @@ test('machine mirrors: setContent and mirrorMachineSelection run under the mirro
 	// The flag arms BEFORE the handle calls and disarms in a finally — a
 	// throwing mirror never leaves the suppression stuck on.
 	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
-	const mirrorEffectEnd = text.indexOf('}, [state.draft, state.selection, phase]);', mirrorEffectStart);
+	const mirrorEffectEnd = text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart);
 	const mirrorEffect = text.slice(mirrorEffectStart, mirrorEffectEnd);
 	const armAt = mirrorEffect.indexOf('mirroringRef.current = true');
 	assert.ok(armAt !== -1 && armAt < mirrorEffect.indexOf('surface.handle.setContent'), 'the flag arms before the content mirror');
@@ -271,7 +271,7 @@ test('the content mirror compares against the LIVE doc, never the stale ref (the
 	const text = componentText();
 	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');
 	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
-	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase]);', mirrorEffectStart));
+	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart));
 	assert.ok(
 		mirrorEffect.includes('surface.handle.docText()'),
 		'the guard reads the LIVE document through handle.docText()'
@@ -282,11 +282,32 @@ test('the content mirror compares against the LIVE doc, never the stale ref (the
 	assert.ok(!refGuard.test(mirrorEffect), 'the stale ref must never be the mirror guard');
 });
 
+test('the mirror verifies its write landed and converges through the view epoch (the reverted-write regression)', () => {
+	// A stuck DOM-observer pending context silently REVERTS machine
+	// writes: setContent dispatched, no throw, and the doc keeps its old
+	// content. Without a landing check the view stayed permanently
+	// diverged. The mirror now verifies, retries twice on frames, and
+	// then bumps viewEpoch so the view rebuilds from the machine text
+	// directly — convergence is guaranteed.
+	const text = componentText();
+	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');
+	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
+	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart));
+	assert.ok(
+		mirrorEffect.includes("surface.handle.docText() === text"),
+		'the mirror verifies the write landed'
+	);
+	assert.ok(mirrorEffect.includes('setMirrorTick'), 'a failed landing schedules a mirror retry');
+	assert.ok(mirrorEffect.includes('setViewEpoch'), 'persistent failure rebuilds the view (the convergence guarantee)');
+	const viewCreateAt = text.indexOf('}, [phase, viewEpoch]);');
+	assert.ok(viewCreateAt !== -1, 'the view-create effect re-runs on the view epoch');
+});
+
 test('the mirror effect ALWAYS ends with the catch-up repaint (the active-line duty)', () => {
 	const text = componentText();
 	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');
 	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
-	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase]);', mirrorEffectStart));
+	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart));
 	// PlainTextMode's mirror effect paints the caret line UNCONDITIONALLY
 	// at the end of its ready path (components.js ~2295): its DOM paint
 	// reads the live caret. The CM6 twin is a catch-up repaint — the

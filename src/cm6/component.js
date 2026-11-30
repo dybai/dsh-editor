@@ -306,6 +306,17 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 		// shape shows), 'ready' (the view is mounted) or 'degraded' (the
 		// plain-text fallback owns this tab for good).
 		const [phase, setPhase] = React.useState('pending');
+		// THE CONVERGENCE GUARANTEE: a machine write can be silently
+		// reverted by CM6's DOM-observer pending context (stale browser
+		// mutations queued while the view was hidden/stale). When the
+		// mirror's write fails to land after retries, viewEpoch bumps and
+		// the view-create effect rebuilds the view from the CURRENT
+		// machine text — a fresh EditorView constructs from the text
+		// directly, so convergence is guaranteed.
+		const [viewEpoch, setViewEpoch] = React.useState(0);
+		// The mirror retry tick: re-runs the mirror effect for the
+		// scheduled retry attempts before the view rebuild.
+		const [mirrorTick, setMirrorTick] = React.useState(0);
 
 		/* ---- refs: the live values the effects and callbacks read ---- */
 		const hostRef = React.useRef(null);
@@ -320,6 +331,9 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 		const degradedRef = React.useRef(false);
 		const initialScrollAppliedRef = React.useRef(false);
 		const focusedRef = React.useRef(false);
+		// The convergence attempts counter (see viewEpoch above): reset on
+		// every landed machine write, incremented on every reverted one.
+		const convergeAttemptsRef = React.useRef(0);
 
 		// Ref-during-render (the mode-code-highlight.js:74 pattern): the
 		// async continuations and per-dispatch callbacks read the LIVE
@@ -580,7 +594,7 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 					// teardown never breaks unmount
 				}
 			};
-		}, [phase]);
+		}, [phase, viewEpoch]);
 
 		/* ---- the engine session lifecycle ---- */
 		// After the view is ready: resolve the path's table language, ready
@@ -661,34 +675,30 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			} catch {
 				// a torn-down surface falls back to the ref
 			}
-			// TEMPORARY DIAGNOSTIC (the reload-oscillation hunt — REMOVE with
-			// the rest of the investigation scaffolding): fingerprint every
-			// mirror run's machine text vs live doc text.
-			try {
-				const __fp = (s) => { let hsh = 0; for (let i = 0; i < s.length; i++) { hsh = ((hsh << 5) - hsh + s.charCodeAt(i)) | 0; } return `${s.length}@${(hsh >>> 0).toString(16).slice(0, 6)}`; };
-				const __tabs = (s) => (s.match(/\t/g) || []).length;
-				(window.__mirrorLog = window.__mirrorLog || []).push({
-					t: Date.now(),
-					machine: `${__fp(text)} tabs=${__tabs(text)}`,
-					applied: `${__fp(applied)} tabs=${__tabs(applied)}`,
-				});
-			} catch { /* diagnostics never break the mirror */ }
 			if (text !== applied) {
 				mirroringRef.current = true;
 				try {
-					// TEMPORARY DIAGNOSTIC: does the machine write LAND?
-					try {
-						const __before = surface.handle.docText();
-						const __vid = surface.handle.viewId ? surface.handle.viewId : 'n/a';
-						surface.handle.setContent(text, selection);
-						const __after = surface.handle.docText();
-						(window.__setContentLog = window.__setContentLog || []).push({
-							t: Date.now(), vid: __vid, textLen: text.length, before: __before.length, after: __after.length,
-						});
-					} catch (__e) {
-						(window.__setContentLog = window.__setContentLog || []).push({ t: Date.now(), THREW: String(__e).slice(0, 120) });
-					}
+					surface.handle.setContent(text, selection);
 					lastTextRef.current = text;
+					// VERIFY-AND-CONVERGE: confirm the write actually landed.
+					// A stuck DOM-observer pending context can revert the
+					// transaction silently; retry on the next frames, then
+					// rebuild the view (which constructs from the machine
+					// text directly — convergence is guaranteed).
+					let landed = false;
+					try { landed = surface.handle.docText() === text; } catch { landed = false; }
+					if (landed !== true) {
+						const attempts = (convergeAttemptsRef.current || 0) + 1;
+						convergeAttemptsRef.current = attempts;
+						if (attempts <= 2) {
+							setTimeout(() => setMirrorTick((tick) => tick + 1), 120);
+						} else {
+							convergeAttemptsRef.current = 0;
+							setViewEpoch((epoch) => epoch + 1);
+						}
+					} else {
+						convergeAttemptsRef.current = 0;
+					}
 				} catch (error) {
 					// a failing machine mirror never breaks the component —
 					// but it must be VISIBLE: a silent failure left the view
@@ -722,7 +732,7 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			// pass, and the highlight follows the caret in the same frame
 			// instead of one selection change behind.
 			repaint();
-		}, [state.draft, state.selection, phase]);
+		}, [state.draft, state.selection, phase, mirrorTick]);
 
 		/* ---- live preference flips ---- */
 		// The plan re-derives per render (a handful of literals plus the

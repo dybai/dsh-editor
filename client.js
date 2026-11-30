@@ -8043,11 +8043,6 @@ window.__ModuleLoader__.load({
 					}
 
 					const handle = {
-						/** TEMPORARY DIAGNOSTIC: identifies which view this handle drives. */
-						viewId() {
-							return view.dom.getAttribute('data-view-id') || `len${view.state.doc.length}`;
-						},
-
 						/** The live document text — the authoritative last-applied mirror state. */
 						docText() {
 							return view.state.doc.toString();
@@ -8075,28 +8070,16 @@ window.__ModuleLoader__.load({
 						/** Replace the whole document (a machine write), optionally selecting. */
 						setContent(text, selection) {
 							const next = typeof text === 'string' ? text : '';
-							// TEMPORARY DIAGNOSTIC: the closest-to-CM6 record of a machine
-							// write landing (or not) on THIS view.
-							const __before = view.state.doc.toString();
-							const next2 = next;
 							const range = selection === null || typeof selection !== 'object' ? null : selection;
 							view.dispatch({
-								changes: { from: 0, to: view.state.doc.length, insert: next2 },
-								selection: range === null ? undefined : cm6.EditorSelection.range(clampOffset(range.start, next2.length), clampOffset(range.end, next2.length)),
+								changes: { from: 0, to: view.state.doc.length, insert: next },
+								selection: range === null ? undefined : cm6.EditorSelection.range(clampOffset(range.start, next.length), clampOffset(range.end, next.length)),
 								// A machine write is not a user edit: keep it OUT of the
 								// undo history so Ctrl+Z reverts the user's last edit,
 								// never the framework's last write (M1 — the DOM seam's
 								// programmatic writes were never in any history either).
 								annotations: cm6.Transaction.addToHistory.of(false),
 							});
-							const __after = view.state.doc.toString();
-							try {
-								(window.__handleSetLog = window.__handleSetLog || []).push({
-									t: Date.now(), beforeLen: __before.length, beforeTabs: (__before.match(/\t/g) || []).length,
-									insertLen: next2.length, afterLen: __after.length, afterTabs: (__after.match(/\t/g) || []).length,
-									attached: view.dom.isConnected,
-								});
-							} catch { /* diagnostics never break the write */ }
 						},
 
 						/** Mirror a machine selection into the view (skipping no-op writes). */
@@ -9084,6 +9067,17 @@ window.__ModuleLoader__.load({
 					// shape shows), 'ready' (the view is mounted) or 'degraded' (the
 					// plain-text fallback owns this tab for good).
 					const [phase, setPhase] = React.useState('pending');
+					// THE CONVERGENCE GUARANTEE: a machine write can be silently
+					// reverted by CM6's DOM-observer pending context (stale browser
+					// mutations queued while the view was hidden/stale). When the
+					// mirror's write fails to land after retries, viewEpoch bumps and
+					// the view-create effect rebuilds the view from the CURRENT
+					// machine text — a fresh EditorView constructs from the text
+					// directly, so convergence is guaranteed.
+					const [viewEpoch, setViewEpoch] = React.useState(0);
+					// The mirror retry tick: re-runs the mirror effect for the
+					// scheduled retry attempts before the view rebuild.
+					const [mirrorTick, setMirrorTick] = React.useState(0);
 
 					/* ---- refs: the live values the effects and callbacks read ---- */
 					const hostRef = React.useRef(null);
@@ -9098,6 +9092,9 @@ window.__ModuleLoader__.load({
 					const degradedRef = React.useRef(false);
 					const initialScrollAppliedRef = React.useRef(false);
 					const focusedRef = React.useRef(false);
+					// The convergence attempts counter (see viewEpoch above): reset on
+					// every landed machine write, incremented on every reverted one.
+					const convergeAttemptsRef = React.useRef(0);
 
 					// Ref-during-render (the mode-code-highlight.js:74 pattern): the
 					// async continuations and per-dispatch callbacks read the LIVE
@@ -9358,7 +9355,7 @@ window.__ModuleLoader__.load({
 								// teardown never breaks unmount
 							}
 						};
-					}, [phase]);
+					}, [phase, viewEpoch]);
 
 					/* ---- the engine session lifecycle ---- */
 					// After the view is ready: resolve the path's table language, ready
@@ -9439,34 +9436,30 @@ window.__ModuleLoader__.load({
 						} catch {
 							// a torn-down surface falls back to the ref
 						}
-						// TEMPORARY DIAGNOSTIC (the reload-oscillation hunt — REMOVE with
-						// the rest of the investigation scaffolding): fingerprint every
-						// mirror run's machine text vs live doc text.
-						try {
-							const __fp = (s) => { let hsh = 0; for (let i = 0; i < s.length; i++) { hsh = ((hsh << 5) - hsh + s.charCodeAt(i)) | 0; } return `${s.length}@${(hsh >>> 0).toString(16).slice(0, 6)}`; };
-							const __tabs = (s) => (s.match(/\t/g) || []).length;
-							(window.__mirrorLog = window.__mirrorLog || []).push({
-								t: Date.now(),
-								machine: `${__fp(text)} tabs=${__tabs(text)}`,
-								applied: `${__fp(applied)} tabs=${__tabs(applied)}`,
-							});
-						} catch { /* diagnostics never break the mirror */ }
 						if (text !== applied) {
 							mirroringRef.current = true;
 							try {
-								// TEMPORARY DIAGNOSTIC: does the machine write LAND?
-								try {
-									const __before = surface.handle.docText();
-									const __vid = surface.handle.viewId ? surface.handle.viewId : 'n/a';
-									surface.handle.setContent(text, selection);
-									const __after = surface.handle.docText();
-									(window.__setContentLog = window.__setContentLog || []).push({
-										t: Date.now(), vid: __vid, textLen: text.length, before: __before.length, after: __after.length,
-									});
-								} catch (__e) {
-									(window.__setContentLog = window.__setContentLog || []).push({ t: Date.now(), THREW: String(__e).slice(0, 120) });
-								}
+								surface.handle.setContent(text, selection);
 								lastTextRef.current = text;
+								// VERIFY-AND-CONVERGE: confirm the write actually landed.
+								// A stuck DOM-observer pending context can revert the
+								// transaction silently; retry on the next frames, then
+								// rebuild the view (which constructs from the machine
+								// text directly — convergence is guaranteed).
+								let landed = false;
+								try { landed = surface.handle.docText() === text; } catch { landed = false; }
+								if (landed !== true) {
+									const attempts = (convergeAttemptsRef.current || 0) + 1;
+									convergeAttemptsRef.current = attempts;
+									if (attempts <= 2) {
+										setTimeout(() => setMirrorTick((tick) => tick + 1), 120);
+									} else {
+										convergeAttemptsRef.current = 0;
+										setViewEpoch((epoch) => epoch + 1);
+									}
+								} else {
+									convergeAttemptsRef.current = 0;
+								}
 							} catch (error) {
 								// a failing machine mirror never breaks the component —
 								// but it must be VISIBLE: a silent failure left the view
@@ -9500,7 +9493,7 @@ window.__ModuleLoader__.load({
 						// pass, and the highlight follows the caret in the same frame
 						// instead of one selection change behind.
 						repaint();
-					}, [state.draft, state.selection, phase]);
+					}, [state.draft, state.selection, phase, mirrorTick]);
 
 					/* ---- live preference flips ---- */
 					// The plan re-derives per render (a handful of literals plus the
@@ -16443,7 +16436,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "cad2ed29";
+		const BUILD_STAMP = "e64b32ed";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
