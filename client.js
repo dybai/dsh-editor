@@ -7494,6 +7494,16 @@ window.__ModuleLoader__.load({
 						const doc = view.dom.ownerDocument;
 						const box = doc.createElement('span');
 						box.className = GLYPH_CLASS;
+						// The glyphs sit at line-end caret positions — the most fragile
+						// spot of a contenteditable surface. Without this attribute the
+						// browser can place the caret (and typed/IME/composition text)
+						// inside the widget span; CM6 ignores widget-internal mutations
+						// BY DESIGN, so that text would stay in the DOM forever without
+						// entering the document — the DOM↔doc desync behind the
+						// "Invalid position 255 in document of length 245" throws.
+						// contenteditable=false makes the box an atomic node: the caret
+						// can only land before or after it, never inside.
+						box.setAttribute('contenteditable', 'false');
 						const shape = glyphSvgShape(this.glyph);
 						if (shape === null) {
 							box.textContent = this.glyph;
@@ -16278,7 +16288,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "c0ede4b8";
+		const BUILD_STAMP = "77376e07";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */

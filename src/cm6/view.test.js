@@ -192,6 +192,21 @@ test('whitespace glyph widgets render glyphSvgShape SVG through the vendored Wid
 	assert.ok(text.includes('viewBox') && text.includes('yCenterEm'), 'the SVG spec geometry (viewBox, yCenterEm) is honored');
 });
 
+test('widget DOM is contenteditable=false — the browser must never write text into widget spans (the DOM↔doc desync regression)', () => {
+	// The glyphs sit exactly at line-end caret positions, the most fragile
+	// spot of a contenteditable surface. Without contenteditable=false the
+	// browser places the caret (and typed/IME/composition text) inside the
+	// widget span; CM6 ignores widget-internal mutations BY DESIGN, so that
+	// text stays in the DOM forever without ever entering the document —
+	// the DOM↔doc desync that made posAtCoords throw
+	// "Invalid position 255 in document of length 245".
+	const text = viewText();
+	assert.ok(
+		text.includes("box.setAttribute('contenteditable', 'false')"),
+		'the glyph widget box is marked contenteditable=false at toDOM time',
+	);
+});
+
 test('every EditorView theme spec value is a style OBJECT, never a declaration string (the 1.0.0 mangling regression)', () => {
 	// style-mod iterates spec values with for..in: a declaration STRING
 	// explodes into `{0: d; 1: i; ...}` pseudo-properties — invalid CSS the

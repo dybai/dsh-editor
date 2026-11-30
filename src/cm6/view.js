@@ -282,6 +282,16 @@ export function createCm6ViewFactory(cm6) {
 			const doc = view.dom.ownerDocument;
 			const box = doc.createElement('span');
 			box.className = GLYPH_CLASS;
+			// The glyphs sit at line-end caret positions — the most fragile
+			// spot of a contenteditable surface. Without this attribute the
+			// browser can place the caret (and typed/IME/composition text)
+			// inside the widget span; CM6 ignores widget-internal mutations
+			// BY DESIGN, so that text would stay in the DOM forever without
+			// entering the document — the DOM↔doc desync behind the
+			// "Invalid position 255 in document of length 245" throws.
+			// contenteditable=false makes the box an atomic node: the caret
+			// can only land before or after it, never inside.
+			box.setAttribute('contenteditable', 'false');
 			const shape = glyphSvgShape(this.glyph);
 			if (shape === null) {
 				box.textContent = this.glyph;
