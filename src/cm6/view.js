@@ -770,22 +770,25 @@ export function createCm6ViewFactory(cm6) {
 						return 'THROWS: ' + String(error.message || error);
 					}
 				};
-				for (const deco of view.state.facet(cm6.EditorView.decorations)) {
-					if (deco && typeof deco.between === 'function') {
-						deco.between(0, length, (from, to, value) => {
-							ranges.push({
-								from,
-								to,
-								spansBreak: to > from ? spansBreak(from, to) : false,
-								class: value.class || '',
-								widget: value.widget ? (value.widget.constructor && value.widget.constructor.name) || 'widget' : null,
-								glyph: value.widget && value.widget.glyph !== undefined ? JSON.stringify(value.widget.glyph) : undefined,
-							});
+				const collect = (set, source) => {
+					if (!set || typeof set.between !== 'function') return;
+					set.between(0, length, (from, to, value) => {
+						ranges.push({
+							source,
+							from,
+							to,
+							spansBreak: to > from ? spansBreak(from, to) : false,
+							class: value.class || '',
+							widget: value.widget ? (value.widget.constructor && value.widget.constructor.name) || 'widget' : null,
+							glyph: value.widget && value.widget.glyph !== undefined ? JSON.stringify(value.widget.glyph) : undefined,
 						});
-					} else if (deco && typeof deco === 'object') {
-						ranges.push({ from: deco.from, to: deco.to, class: deco.class || '', inlineSpec: true });
-					}
-				}
+					});
+				};
+				collect(view.state.facet(cm6.EditorView.decorations), 'facet');
+				const p1 = view.plugin(decorationPlugin);
+				if (p1) collect(p1.decorations, 'decorationPlugin');
+				const p2 = view.plugin(activeLinePlugin);
+				if (p2) collect(p2.decorations, 'activeLinePlugin');
 				return ranges;
 			},
 		};

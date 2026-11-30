@@ -7982,22 +7982,25 @@ window.__ModuleLoader__.load({
 									return 'THROWS: ' + String(error.message || error);
 								}
 							};
-							for (const deco of view.state.facet(cm6.EditorView.decorations)) {
-								if (deco && typeof deco.between === 'function') {
-									deco.between(0, length, (from, to, value) => {
-										ranges.push({
-											from,
-											to,
-											spansBreak: to > from ? spansBreak(from, to) : false,
-											class: value.class || '',
-											widget: value.widget ? (value.widget.constructor && value.widget.constructor.name) || 'widget' : null,
-											glyph: value.widget && value.widget.glyph !== undefined ? JSON.stringify(value.widget.glyph) : undefined,
-										});
+							const collect = (set, source) => {
+								if (!set || typeof set.between !== 'function') return;
+								set.between(0, length, (from, to, value) => {
+									ranges.push({
+										source,
+										from,
+										to,
+										spansBreak: to > from ? spansBreak(from, to) : false,
+										class: value.class || '',
+										widget: value.widget ? (value.widget.constructor && value.widget.constructor.name) || 'widget' : null,
+										glyph: value.widget && value.widget.glyph !== undefined ? JSON.stringify(value.widget.glyph) : undefined,
 									});
-								} else if (deco && typeof deco === 'object') {
-									ranges.push({ from: deco.from, to: deco.to, class: deco.class || '', inlineSpec: true });
-								}
-							}
+								});
+							};
+							collect(view.state.facet(cm6.EditorView.decorations), 'facet');
+							const p1 = view.plugin(decorationPlugin);
+							if (p1) collect(p1.decorations, 'decorationPlugin');
+							const p2 = view.plugin(activeLinePlugin);
+							if (p2) collect(p2.decorations, 'activeLinePlugin');
 							return ranges;
 						},
 					};
@@ -16368,7 +16371,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "66f1e05f";
+		const BUILD_STAMP = "f54e9ed4";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
