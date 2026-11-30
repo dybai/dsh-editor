@@ -7282,6 +7282,7 @@ window.__ModuleLoader__.load({
 			 * Spec values are nested style OBJECTS — declaration STRINGS explode into
 			 * invalid CSS under style-mod's for..in (the theme.js spec-format red line). */
 			const SHELL_BASE_THEME = {
+				'& .dsh-editor-cm6-glyph-layer': { pointerEvents: 'none' },
 				'& .dsh-editor-cm6-match-word': { background: 'color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)' },
 				'& .dsh-editor-cm6-match-selection': { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent)' },
 				'& .dsh-editor-cm6-ruler-line': { background: 'var(--dsw-alias-border-l1)', pointerEvents: 'none' },
@@ -7898,14 +7899,6 @@ window.__ModuleLoader__.load({
 								decorationPlugin,
 								lineNumbersComp.of(currentPlan.lineNumbers === true ? cm6.lineNumbers() : []),
 								activeLineComp.of(currentPlan.activeLine === true ? activeLinePlugin : []),
-								// TEMPORARY DIAGNOSTIC (the glyph-desync investigation —
-								// REMOVE once the foreign writer is identified): route
-								// every CM6 internal exception through the console with
-								// its stack, so the FIRST throw names its thrower.
-								cm6.EditorView.exceptionSink.of((error) => {
-									console.error('[dsh-editor-cm6 exception]', error);
-									host.__dshEditorDebug.lastException = String((error && error.stack) || error);
-								}),
 								wrapComp.of(currentPlan.wrap === true ? cm6.EditorView.lineWrapping : []),
 								whitespaceComp.of(anyWhitespace(currentPlan.whitespace) ? glyphLayerExtension() : []),
 								rulerComp.of(currentPlan.ruler.enabled === true ? rulerLayerExtension() : []),
@@ -16357,7 +16350,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "d86148f1";
+		const BUILD_STAMP = "bf3afebd";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
