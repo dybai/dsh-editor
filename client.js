@@ -7495,6 +7495,13 @@ window.__ModuleLoader__.load({
 					draw() {
 						const dom = this.ownerDoc.createElement('span');
 						dom.className = GLYPH_CLASS;
+						// Inline styles (not theme-scoped): the glyph layer div is a
+						// sibling of the content div (outside .cm-editor), so the
+						// glyphTheme's `& .dsh-editor-cm6-glyph` scoped selector does
+						// NOT reach it. pointer-events:none is critical — without it
+						// the browser's hit-testing targets the paint spans during
+						// click/drag, and posAtCoords maps the wrong positions.
+						dom.style.cssText = 'position: absolute; opacity: 0.25; color: var(--dsw-alias-label-primary); pointer-events: none;';
 						dom.style.left = this.left + 'px';
 						dom.style.top = this.top + 'px';
 						if (this.widthPx !== null && this.widthPx !== undefined) dom.style.width = this.widthPx + 'px';
@@ -16350,7 +16357,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "a330b2e0";
+		const BUILD_STAMP = "d86148f1";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
