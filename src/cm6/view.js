@@ -587,6 +587,20 @@ export function createCm6ViewFactory(cm6) {
 				}
 
 				update(update) {
+					// TEMPORARY DIAGNOSTIC (the glyph-desync investigation — REMOVE
+					// once the foreign writer is identified): catch+log any throw
+					// from the decoration rebuild with its full stack.
+					try {
+						this.updateInner(update);
+					} catch (error) {
+						console.error('[dsh-editor-cm6 decoration update threw]', error);
+						host.__dshEditorDebug.lastPluginError = String((error && error.stack) || error);
+						throw error;
+					}
+				}
+
+				updateInner(update) {
+
 					// Pane resizes ride the existing measure cycle: a geometry change
 					// re-syncs the scroll-past-end pad before the decorations rebuild.
 					if (update.geometryChanged) syncScrollBeyondPad(update.view);

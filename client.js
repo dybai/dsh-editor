@@ -7799,6 +7799,20 @@ window.__ModuleLoader__.load({
 							}
 
 							update(update) {
+								// TEMPORARY DIAGNOSTIC (the glyph-desync investigation — REMOVE
+								// once the foreign writer is identified): catch+log any throw
+								// from the decoration rebuild with its full stack.
+								try {
+									this.updateInner(update);
+								} catch (error) {
+									console.error('[dsh-editor-cm6 decoration update threw]', error);
+									host.__dshEditorDebug.lastPluginError = String((error && error.stack) || error);
+									throw error;
+								}
+							}
+
+							updateInner(update) {
+
 								// Pane resizes ride the existing measure cycle: a geometry change
 								// re-syncs the scroll-past-end pad before the decorations rebuild.
 								if (update.geometryChanged) syncScrollBeyondPad(update.view);
@@ -16371,7 +16385,7 @@ window.__ModuleLoader__.load({
 		// `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 		// git subprocess fails — and the settings center shows the pair. Under
 		// node --test the placeholder stays an inert literal.
-		const BUILD_STAMP = "f54e9ed4";
+		const BUILD_STAMP = "d5111471";
 		const STYLE_ID = 'dsh-editor-styles';
 
 		/* ---------------------------------------------------------- locale -- */
