@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script, createContext } from 'node:vm';
 import { assertChunkSelfContained } from './chunk-gate.js';
 import { CHUNK_GROUP_FILES } from '../src/highlight/chunks.js';
 import { CM6_CHUNK_FILE } from '../src/cm6/chunks.js';
@@ -149,6 +150,65 @@ test('build emits the self-contained cm6 chunk registering its own name and expo
 		() => assertChunkSelfContained(source, chunkFile),
 		`the emitted ${chunkFile} must stay import-free — the self-containment gate applies to every emitted chunk`
 	);
+});
+
+/**
+ * The byte-fidelity gate (the 1.0.0 selection-drift root cause): the
+ * vendored files are esbuild-minified, and the minifier writes every "\n"
+ * string as a template literal holding a RAW line break. A line-based
+ * re-indent of the emitted body therefore rewrote the literal's VALUE —
+ * the shipped CodeMirror core carried "\n\t\t\t" wherever its source says
+ * "\n" (Text.toString / sliceString, the text cursor's line-break value,
+ * EditorState.lineBreak, the DOM-change split), so the document, the DOM
+ * and the machine draft disagreed about every line break. The bundler must
+ * embed a vendored body BYTE FOR BYTE: everything before the file's
+ * trailing export block appears verbatim in the emitted script.
+ */
+test('build embeds every vendored body byte-for-byte (no rewrite inside template literals)', () => {
+	const result = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: ROOT, encoding: 'utf8' });
+	assert.equal(result.status, 0, `the build failed:\n${result.stdout}\n${result.stderr}`);
+	for (const [vendored, emitted] of [
+		['src/vendor/cm6-core.js', 'client.editor-cm6.js'],
+		['src/vendor/shiki-core.js', 'client.js'],
+		['src/vendor/lang-web.js', 'client.lang-web.js'],
+		['src/vendor/lang-script.js', 'client.lang-script.js'],
+		['src/vendor/lang-system.js', 'client.lang-system.js'],
+		['src/vendor/lang-data.js', 'client.lang-data.js']
+	]) {
+		const source = readFileSync(path.join(ROOT, vendored), 'utf8');
+		const exportAt = source.lastIndexOf('export{');
+		assert.ok(exportAt > 0, `${vendored} ends in esbuild's export block`);
+		const body = source.slice(0, exportAt);
+		assert.ok(
+			readFileSync(path.join(ROOT, emitted), 'utf8').includes(body),
+			`${emitted} must carry the body of ${vendored} verbatim — a re-indented body changes the value of every raw-newline template literal`
+		);
+	}
+});
+
+/**
+ * The same root cause, pinned BEHAVIORALLY on the emitted cm6 chunk: the
+ * chunk is evaluated the way web boot loads it and CodeMirror's own line
+ * break must be exactly "\n" on every public path the editor reads.
+ */
+test('the emitted cm6 chunk keeps CodeMirror line breaks exactly "\\n"', () => {
+	const result = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: ROOT, encoding: 'utf8' });
+	assert.equal(result.status, 0, `the build failed:\n${result.stdout}\n${result.stderr}`);
+	let spec;
+	const context = createContext({ window: { __ModuleLoader__: { load: (loaded) => (spec = loaded) } } });
+	new Script(readFileSync(path.join(ROOT, 'client.editor-cm6.js'), 'utf8'), { filename: 'client.editor-cm6.js' }).runInContext(context);
+	assert.ok(spec !== undefined, 'the chunk registered through the module loader');
+	const { cm6 } = spec.factory(() => ({}));
+	const state = cm6.EditorState.create({ doc: 'a\nb\nc' });
+	assert.equal(state.doc.lines, 3);
+	assert.equal(state.doc.length, 5);
+	assert.equal(state.lineBreak, '\n', 'EditorState.lineBreak');
+	assert.equal(state.doc.toString(), 'a\nb\nc', 'Text.toString()');
+	assert.equal(state.sliceDoc(0, 3), 'a\nb', 'sliceDoc()');
+	assert.equal(cm6.Text.of(['x', 'y']).sliceString(0), 'x\ny', 'Text.sliceString()');
+	const pieces = [];
+	for (const cursor = state.doc.iter(); !cursor.next().done; ) pieces.push(cursor.value);
+	assert.deepEqual(pieces, ['a', '\n', 'b', '\n', 'c'], 'the text cursor yields "\\n" for a line break');
 });
 
 /**
