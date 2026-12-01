@@ -333,6 +333,25 @@ test('the ruler rides the vendored layer() primitive with the measured char widt
 	assert.ok(text.includes('deps.rulerGeometry('), 'the geometry itself stays in the injected dep');
 });
 
+test('the ruler origin is the TEXT start: the line box offset plus the line\'s own left padding', () => {
+	// `.cm-line` carries a left padding (CodeMirror's base theme), so the
+	// line box's left edge sits that far before the first character. The
+	// shell hands both measurements to the geometry core; passing the box
+	// edge alone put the guide one padding left of its column.
+	const text = viewText();
+	const layerAt = text.indexOf('function rulerLayerExtension(');
+	assert.ok(layerAt !== -1, 'the ruler layer was found');
+	const layer = text.slice(layerAt, text.indexOf('\n\t\t}\n', layerAt));
+	assert.ok(layer.includes('gutterWidth: measureTextOrigin(view),'), 'the line box offset is measured');
+	assert.ok(layer.includes('linePadding: measureLinePadding(view),'), 'the line padding is measured and passed to the geometry');
+	const measureAt = text.indexOf('function measureLinePadding(');
+	assert.ok(measureAt !== -1, 'the line padding measurer exists');
+	const measure = text.slice(measureAt, text.indexOf('\n}\n', measureAt));
+	assert.ok(measure.includes("querySelector('.cm-line')"), 'it reads a rendered line');
+	assert.ok(measure.includes('getComputedStyle(line).paddingLeft'), 'it reads the padding the browser resolved — never a hard-coded 6');
+	assert.ok(measure.includes('Number.isFinite(padding) ? padding : 0'), 'an unusable padding reads as 0');
+});
+
 test('match layers: per-layer dirty — a viewport change recomputes only a viewport-restricted layer (I2)', () => {
 	const text = viewText();
 	// The conservative viewport-restriction verdict: the core's return

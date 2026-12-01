@@ -141,7 +141,22 @@ function measureCharWidth(host) {
 	}
 }
 
-/** The text origin's offset from the scroller's scroll origin (gutter + padding). */
+/**
+ * The line's own left padding: CodeMirror's `.cm-line` has one, so the
+ * first character starts this far inside the box `measureTextOrigin` reads.
+ */
+function measureLinePadding(view) {
+	try {
+		const line = view.contentDOM.querySelector('.cm-line');
+		if (line === null) return 0;
+		const padding = Number.parseFloat(line.ownerDocument.defaultView.getComputedStyle(line).paddingLeft);
+		return Number.isFinite(padding) ? padding : 0;
+	} catch {
+		return 0;
+	}
+}
+
+/** The line BOX's offset from the scroller's scroll origin (the gutter width). */
 function measureTextOrigin(view) {
 	try {
 		const line = view.contentDOM.querySelector('.cm-line');
@@ -412,6 +427,7 @@ export function createCm6ViewFactory(cm6) {
 						column: currentPlan.ruler.column,
 						charWidth,
 						gutterWidth: measureTextOrigin(view),
+						linePadding: measureLinePadding(view),
 						viewportWidth: view.scrollDOM.clientWidth,
 					});
 					if (geometry === null) return [];

@@ -60,6 +60,27 @@ test('rulerGeometry: x = gutterWidth + column × charWidth', () => {
 	assert.deepEqual(rulerGeometry({ enabled: true, column: 80, charWidth: 10, gutterWidth: 0, viewportWidth: 640 }), { x: 800 });
 });
 
+test('rulerGeometry: 行内左 padding 计入原点 —— 文本从行盒内侧 linePadding 处开始', () => {
+	// CM6 的 .cm-line 自带左 padding（基础主题 6px）：壳层量到的是行盒左缘，
+	// 第 N 列的右缘 = 行盒左缘 + 行 padding + N × 字宽。漏掉 padding，
+	// 参考线就比第 N 列偏左一个 padding。
+	assert.deepEqual(rulerGeometry({ ...BASE, linePadding: 6 }), { x: 40 + 6 + 80 * 8 });
+	assert.deepEqual(
+		rulerGeometry({ enabled: true, column: 120, charWidth: 7.5, gutterWidth: 33, linePadding: 6 }),
+		{ x: 33 + 6 + 120 * 7.5 }
+	);
+	// 无行号时原点就是行 padding。
+	assert.deepEqual(rulerGeometry({ enabled: true, column: 1, charWidth: 8, gutterWidth: 0, linePadding: 6 }), { x: 14 });
+});
+
+test('rulerGeometry: linePadding 缺失/不可用按 0 计，x 永不为 NaN', () => {
+	assert.deepEqual(rulerGeometry({ ...BASE }), { x: 40 + 80 * 8 });
+	assert.deepEqual(rulerGeometry({ ...BASE, linePadding: undefined }), { x: 40 + 80 * 8 });
+	assert.deepEqual(rulerGeometry({ ...BASE, linePadding: Number.NaN }), { x: 40 + 80 * 8 });
+	assert.deepEqual(rulerGeometry({ ...BASE, linePadding: '6px' }), { x: 40 + 80 * 8 });
+	assert.deepEqual(rulerGeometry({ ...BASE, linePadding: 0 }), { x: 40 + 80 * 8 });
+});
+
 test('rulerGeometry: viewportWidth 被接受但不影响 x（几何列、与滚动/折叠无关）', () => {
 	const narrow = rulerGeometry({ ...BASE, viewportWidth: 100 });
 	const wide = rulerGeometry({ ...BASE, viewportWidth: 100000 });

@@ -15,10 +15,14 @@
  *
  * The geometry is the built-in contract (src/ruler.js, spec §7.2): the guide
  * is pinned to the right edge of the Nth character cell,
- * `gutterWidth + column × charWidth` px, in geometric columns that do not
- * depend on horizontal scroll, wrapping or folding. `viewportWidth` is
- * accepted for the shell's later clipping decisions and deliberately never
- * affects `x`.
+ * `gutterWidth + linePadding + column × charWidth` px, in geometric columns
+ * that do not depend on horizontal scroll, wrapping or folding.
+ * `gutterWidth` is where the line BOX starts; `linePadding` is the line's
+ * own left padding (CodeMirror's `.cm-line` has one, the built-in textarea
+ * layer has none) — the first character sits that far inside the box, so
+ * leaving it out puts the guide one padding left of its column.
+ * `viewportWidth` is accepted for the shell's later clipping decisions and
+ * deliberately never affects `x`.
  *
  * Defensive in the house style: the only way to get a non-`null` answer is a
  * literal-`true` switch, and an unusable measurement degrades to 0 instead of
@@ -53,13 +57,17 @@ function finiteNumberOrZero(value) {
  * — including a truthy non-boolean and a missing input object — answers
  * `null`. With the ruler on, `column` converges through the same
  * `clampRulerColumnInput` the built-in layer calls (1–999, rounded, default
- * 80), and the answer is `{ x: gutterWidth + column × charWidth }` with
- * non-finite measurements reading as 0.
+ * 80), and the answer is
+ * `{ x: gutterWidth + linePadding + column × charWidth }` with non-finite
+ * measurements reading as 0.
  * @param {any} [input] - the ruler state and the cell measurements.
  * @param {any} [input.enabled] - the ruler switch; only `true` turns it on.
  * @param {any} [input.column] - the configured 1-based column.
  * @param {any} [input.charWidth] - one character cell's width in px.
- * @param {any} [input.gutterWidth] - the line-number gutter's width in px.
+ * @param {any} [input.gutterWidth] - the line box's left offset in px (the
+ *   line-number gutter's width).
+ * @param {any} [input.linePadding] - the line's own left padding in px;
+ *   absent reads as 0.
  * @param {any} [input.viewportWidth] - the viewport width in px; accepted for
  *   the shell's clipping decisions and unused here.
  * @returns {{ x: number } | null} the guide's left offset in px, or `null`
@@ -73,5 +81,6 @@ export function rulerGeometry(input = {}) {
 	const normalizedColumn = clampRulerColumnInput(source.column) ?? DEFAULT_RULER_COLUMN;
 	const safeCharWidth = finiteNumberOrZero(source.charWidth);
 	const safeGutterWidth = finiteNumberOrZero(source.gutterWidth);
-	return { x: safeGutterWidth + normalizedColumn * safeCharWidth };
+	const safeLinePadding = finiteNumberOrZero(source.linePadding);
+	return { x: safeGutterWidth + safeLinePadding + normalizedColumn * safeCharWidth };
 }
