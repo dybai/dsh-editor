@@ -54,27 +54,22 @@ test('keymap red line: the self-managed combos never enter the CM6 keymap', () =
 	assert.ok(!text.includes('stopPropagation'), 'no stopPropagation anywhere — keydown must keep bubbling to the framework root');
 });
 
-test('tokenEntries releases NOTHING from a stale session (the reload-mix root)', () => {
-	// After a doc change the transaction rebuilds decorations BEFORE
-	// feedSession catches up. Building token ranges from the stale line
-	// model against the NEW doc produced out-of-range ranges — the
-	// RangeSetBuilder threw inside the mirror's dispatch, the transaction
-	// died, and the machine write (the reload's clean text) was silently
-	// lost. The guard: a session tokenized against a different text
-	// releases nothing; the progressive repaint rebuilds when the fresh
-	// session arrives.
+test('no diagnostic surface ships: the view exposes no debug handle and materializes the document only in the edit report', () => {
+	// The 1.0.0 selection-drift hunt left a `__dshEditorDebug` handle on
+	// the host and on window, plus a per-transaction `doc.toString()`
+	// stale-session comparison in tokenEntries. Both rested on a wrong
+	// diagnosis (the real cause was the build's re-indent of the vendored
+	// line-break literals — scripts/build.test.js pins that). Stale token
+	// rows are already safe by construction: lineTokenDecorations clamps
+	// every range into its line, so tokenEntries needs no whole-document
+	// string per transaction.
 	const text = viewText();
+	assert.ok(!text.includes('__dshEditorDebug'), 'no debug handle on the host or on window');
+	assert.ok(!/\bwindow\./.test(text), 'the assembly writes nothing onto window');
 	const fnAt = text.indexOf('function tokenEntries(view)');
 	assert.ok(fnAt !== -1, 'tokenEntries was found');
 	const fn = text.slice(fnAt, text.indexOf('\n\t\t}', fnAt) + 5);
-	assert.ok(
-		fn.includes("session.text !== doc.toString()"),
-		'tokenEntries guards on the session text matching the live doc'
-	);
-	assert.ok(
-		fn.indexOf("session.text !== doc.toString()") < fn.indexOf('doc.lineAt(view.viewport.from)'),
-		'the guard runs before any line-model consumption'
-	);
+	assert.ok(!fn.includes('toString()'), 'tokenEntries never materializes the whole document');
 });
 
 test('keymap: exactly the Tab/Shift-Tab indent bindings plus the vendored history/default keymaps', () => {
@@ -95,11 +90,10 @@ test('indent: tabs mode inserts a literal tab; auto/spaces indent through indent
 	assert.ok(text.includes('cm6.indentUnit.of('), 'indentUnit rides the plan indent slice');
 });
 
-test('Tab with a NON-EMPTY selection indents lines — never a destructive whole-range replace (the draft-pollution regression)', () => {
-	// During the broken-era selection desync, every Tab press replaced the
-	// (wrongly-mapped) selected range with one literal '\t' — destroying
-	// the selected text and feeding the polluted drafts. The standard
-	// editor semantic: a non-empty selection indents the selected lines.
+test('Tab with a NON-EMPTY selection indents lines — never a destructive whole-range replace', () => {
+	// The standard editor semantic: a non-empty selection indents the
+	// selected lines; replacing the range with one literal '\t' would
+	// delete the selected text.
 	const text = viewText();
 	const fnAt = text.indexOf('function tabIndent(view)');
 	assert.ok(fnAt !== -1, 'the tabIndent handler was found');

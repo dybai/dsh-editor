@@ -306,17 +306,6 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 		// shape shows), 'ready' (the view is mounted) or 'degraded' (the
 		// plain-text fallback owns this tab for good).
 		const [phase, setPhase] = React.useState('pending');
-		// THE CONVERGENCE GUARANTEE: a machine write can be silently
-		// reverted by CM6's DOM-observer pending context (stale browser
-		// mutations queued while the view was hidden/stale). When the
-		// mirror's write fails to land after retries, viewEpoch bumps and
-		// the view-create effect rebuilds the view from the CURRENT
-		// machine text — a fresh EditorView constructs from the text
-		// directly, so convergence is guaranteed.
-		const [viewEpoch, setViewEpoch] = React.useState(0);
-		// The mirror retry tick: re-runs the mirror effect for the
-		// scheduled retry attempts before the view rebuild.
-		const [mirrorTick, setMirrorTick] = React.useState(0);
 
 		/* ---- refs: the live values the effects and callbacks read ---- */
 		const hostRef = React.useRef(null);
@@ -331,21 +320,6 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 		const degradedRef = React.useRef(false);
 		const initialScrollAppliedRef = React.useRef(false);
 		const focusedRef = React.useRef(false);
-		// The convergence attempts counter (see viewEpoch above): reset on
-		// every landed machine write, incremented on every reverted one.
-		const convergeAttemptsRef = React.useRef(0);
-		// The GLOBAL convergence total: never reset by view rebuilds — the
-		// hard stop that prevents the infinite destroy/recreate loop when
-		// every machine write gets reverted.
-		const convergeTotalRef = React.useRef(0);
-		// THE REVERT-REJECTION state: the machine's most recent write,
-		// with the document it replaced. CM6's DOM observer can revert a
-		// programmatic write when a stale browser-mutation context is
-		// pending (the polluted-era view state) — the revert arrives as
-		// a REAL doc-change transaction AFTER the mirroring flag disarms
-		// and used to be reported as a USER edit, poisoning the machine
-		// draft with the pre-write content (the reload-mix loop).
-		const lastMachineWriteRef = React.useRef(null);
 
 		// Ref-during-render (the mode-code-highlight.js:74 pattern): the
 		// async continuations and per-dispatch callbacks read the LIVE
@@ -496,36 +470,18 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			let activeLineMemo = { signature: '', text: null, ranges: [] };
 			const deps = {
 				onEdit: (text) => {
-					// Echo suppression FIRST: a machine mirror's transaction
-					// fires this listener. The DOM seam's programmatic writes
+					// The session eats every doc change — user edits AND
+					// machine mirrors alike (update is idempotent for
+					// unchanged text, and a machine-written document must
+					// tokenize too).
+					feedSession(text);
+					lastTextRef.current = text;
+					// Echo suppression: a machine mirror's transaction fires
+					// this listener. The DOM seam's programmatic writes
 					// raised no events; the flag restores that contract —
 					// the machine's own write must never be re-reported as
 					// a user edit.
-					if (mirroringRef.current === true) {
-						feedSession(text);
-						lastTextRef.current = text;
-						return;
-					}
-					// THE REVERT-REJECTION: within a second of a machine
-					// write, an "edit" that is byte-identical to the
-					// PRE-WRITE document is the DOM observer's revert of OUR
-					// write — not a user edit. Re-assert the machine text
-					// and skip the report AND the tokenize (a reverting
-					// environment used to spin the CPU here: tokenize →
-					// revert → tokenize → …); the re-assert's own mirror
-					// write re-feeds the session.
-					const write = lastMachineWriteRef.current;
-					if (write !== null && Date.now() - write.at < 1000 && text === write.before) {
-						// Re-assert through the mirror — but under the same
-						// global cap as the convergence loop: a permanently
-						// reverting environment must not create an infinite
-						// setContent/revert/render cycle (the blank-tab
-						// regression).
-						if ((convergeTotalRef.current || 0) <= 5) setMirrorTick((tick) => tick + 1);
-						return;
-					}
-					feedSession(text);
-					lastTextRef.current = text;
+					if (mirroringRef.current === true) return;
 					const live = controllerRef.current;
 					if (live !== null) live.applyEdit(text);
 				},
@@ -624,7 +580,7 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 					// teardown never breaks unmount
 				}
 			};
-		}, [phase, viewEpoch]);
+		}, [phase]);
 
 		/* ---- the engine session lifecycle ---- */
 		// After the view is ready: resolve the path's table language, ready
@@ -691,71 +647,13 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			if (surface === null) return;
 			const text = draftText;
 			const selection = state.selection;
-			// The LIVE document is the authoritative "last applied text".
-			// The old lastTextRef comparison went stale across view
-			// re-mounts: a reload re-mounts the view with the React
-			// snapshot, which can lag the machine's settled text — the
-			// stale ref then equaled the stale mount text and SKIPPED the
-			// correcting write, leaving the view permanently diverged from
-			// the machine (the reload-mix bug: polluted content survived
-			// every 重新加载).
-			let applied = lastTextRef.current;
-			try {
-				applied = surface.handle.docText();
-			} catch {
-				// a torn-down surface falls back to the ref
-			}
-			if (text !== applied) {
+			if (text !== lastTextRef.current) {
 				mirroringRef.current = true;
 				try {
-					// Capture the write for the revert-rejection guard (the
-					// onEdit path above): a follow-up edit matching the
-					// PRE-WRITE document within 1s is the observer's revert,
-					// not a user edit.
-					lastMachineWriteRef.current = { text, before: applied, at: Date.now() };
 					surface.handle.setContent(text, selection);
 					lastTextRef.current = text;
-					// VERIFY-AND-CONVERGE: confirm the write actually landed.
-					// A stuck DOM-observer pending context can revert the
-					// transaction silently; retry on the next frames, then
-					// rebuild the view (which constructs from the machine
-					// text directly — convergence is guaranteed).
-					let landed = false;
-					try { landed = surface.handle.docText() === text; } catch { landed = false; }
-					if (landed !== true) {
-						// THE GLOBAL CAP: a permanently-reverting environment
-						// (the stale pending context never flushing) would
-						// otherwise loop forever — the viewEpoch rebuild
-						// resets the per-round counter, and each rebuild
-						// destroys and recreates the surface, which surfaced
-						// as a permanently blank tab. Across ALL rebuilds,
-						// after 5 total failed landings, give up: the editor
-						// keeps the browser-side content (still fully
-						// usable — the user can edit and save it), and one
-						// warning names the state.
-						convergeAttemptsRef.current = (convergeAttemptsRef.current || 0) + 1;
-						convergeTotalRef.current = (convergeTotalRef.current || 0) + 1;
-						const total = convergeTotalRef.current;
-						if (total > 5) {
-							if (total === 6) {
-								console.warn('[dsh-editor-cm6] machine writes keep getting reverted by the browser; convergence attempts stopped — the view keeps the current content (editing still works)');
-							}
-						} else if (convergeAttemptsRef.current <= 2) {
-							setTimeout(() => setMirrorTick((tick) => tick + 1), 150);
-						} else {
-							convergeAttemptsRef.current = 0;
-							setViewEpoch((epoch) => epoch + 1);
-						}
-					} else {
-						convergeAttemptsRef.current = 0;
-						convergeTotalRef.current = 0;
-					}
-				} catch (error) {
-					// a failing machine mirror never breaks the component —
-					// but it must be VISIBLE: a silent failure left the view
-					// permanently diverged from the machine (the reload-mix
-					// family) with no trace anywhere.
-					console.warn('[dsh-editor-cm6 machine content mirror failed]', error);
+				} catch {
+					// a failing machine mirror never breaks the component
 				} finally {
 					mirroringRef.current = false;
 				}
@@ -783,7 +681,7 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			// pass, and the highlight follows the caret in the same frame
 			// instead of one selection change behind.
 			repaint();
-		}, [state.draft, state.selection, phase, mirrorTick]);
+		}, [state.draft, state.selection, phase]);
 
 		/* ---- live preference flips ---- */
 		// The plan re-derives per render (a handful of literals plus the

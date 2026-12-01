@@ -250,7 +250,7 @@ test('machine mirrors: setContent and mirrorMachineSelection run under the mirro
 	// The flag arms BEFORE the handle calls and disarms in a finally — a
 	// throwing mirror never leaves the suppression stuck on.
 	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
-	const mirrorEffectEnd = text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart);
+	const mirrorEffectEnd = text.indexOf('}, [state.draft, state.selection, phase]);', mirrorEffectStart);
 	const mirrorEffect = text.slice(mirrorEffectStart, mirrorEffectEnd);
 	const armAt = mirrorEffect.indexOf('mirroringRef.current = true');
 	assert.ok(armAt !== -1 && armAt < mirrorEffect.indexOf('surface.handle.setContent'), 'the flag arms before the content mirror');
@@ -262,84 +262,13 @@ test('machine mirrors: setContent and mirrorMachineSelection run under the mirro
 	assert.equal(finallyCount, 2, 'both mirrors disarm in a finally (a throwing mirror never leaves the flag armed)');
 });
 
-test('the content mirror compares against the LIVE doc, never the stale ref (the reload-mix regression)', () => {
-	// A reload re-mounts the view with the React snapshot, which can lag
-	// the machine's settled text. Comparing the machine text against the
-	// lastTextRef cache — initialized from that same stale snapshot —
-	// equaled stale-vs-stale and SKIPPED the correcting write, leaving the
-	// view permanently showing polluted content through every 重新加载.
-	const text = componentText();
-	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');
-	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
-	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart));
-	assert.ok(
-		mirrorEffect.includes('surface.handle.docText()'),
-		'the guard reads the LIVE document through handle.docText()'
-	);
-	const guardAt = mirrorEffect.indexOf('if (text !== applied)');
-	assert.ok(guardAt !== -1, 'the guard compares the machine text against the live doc text');
-	const refGuard = /if \(text !== lastTextRef\.current\)/;
-	assert.ok(!refGuard.test(mirrorEffect), 'the stale ref must never be the mirror guard');
-});
-
-test('the mirror verifies its write landed and converges through the view epoch (the reverted-write regression)', () => {
-	// A stuck DOM-observer pending context silently REVERTS machine
-	// writes: setContent dispatched, no throw, and the doc keeps its old
-	// content. Without a landing check the view stayed permanently
-	// diverged. The mirror now verifies, retries twice on frames, and
-	// then bumps viewEpoch so the view rebuilds from the machine text
-	// directly — convergence is guaranteed.
-	const text = componentText();
-	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');
-	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
-	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart));
-	assert.ok(
-		mirrorEffect.includes("surface.handle.docText() === text"),
-		'the mirror verifies the write landed'
-	);
-	assert.ok(mirrorEffect.includes('setMirrorTick'), 'a failed landing schedules a mirror retry');
-	assert.ok(mirrorEffect.includes('setViewEpoch'), 'persistent failure rebuilds the view (the convergence guarantee)');
-	const viewCreateAt = text.indexOf('}, [phase, viewEpoch]);');
-	assert.ok(viewCreateAt !== -1, 'the view-create effect re-runs on the view epoch');
-});
-
-test('the revert-rejection guard: an observer revert of a fresh machine write is never reported as a user edit (the pollution loop)', () => {
-	// CM6's DOM observer can revert a programmatic write when a stale
-	// browser-mutation context is pending. The revert arrives as a real
-	// doc-change transaction after the mirroring flag disarms and used to
-	// be reported as a USER edit — poisoning the machine draft with the
-	// pre-write content and locking the view onto polluted content
-	// through every reload.
-	const text = componentText();
-	const onEditAt = text.indexOf('onEdit: (text) => {');
-	assert.ok(onEditAt !== -1, 'the onEdit obligation was found');
-	const onEditSpan = text.slice(onEditAt, text.indexOf('onSelection: (selection) => {', onEditAt));
-	assert.ok(
-		onEditSpan.includes('lastMachineWriteRef.current'),
-		'the guard keys on the captured last machine write'
-	);
-	assert.ok(
-		onEditSpan.includes('text === write.before'),
-		'the revert signature = byte-identical to the PRE-WRITE document'
-	);
-	assert.ok(
-		onEditSpan.includes('setMirrorTick((tick) => tick + 1)'),
-		'the revert re-asserts the machine text through the mirror instead of reporting'
-	);
-	const applyEditAt = onEditSpan.indexOf('live.applyEdit(text)');
-	assert.ok(applyEditAt > onEditSpan.indexOf('text === write.before'), 'the report path sits AFTER the revert rejection');
-});
-
-test('NO React hook is ever called inside an effect callback (the React #321 blank-tab regression)', () => {
-	// The revert-rejection ref was once declared with React.useRef inside
-	// the view-create effect callback. A hook called while an effect runs
-	// (not during render) throws React error #321, the render fails, the
-	// host error boundary blanks the whole editor tab. This audit walks
-	// every effect callback span and forbids hook calls inside.
+test('NO React hook is ever called inside an effect callback (React error #321 blanks the tab)', () => {
+	// A hook called while an effect runs (not during render) throws React
+	// error #321: the render fails and the host error boundary blanks the
+	// whole editor tab. This audit walks every effect callback span and
+	// forbids hook calls inside.
 	const text = componentText();
 	const hookCall = /React\.(useState|useRef|useMemo|useCallback|useSyncExternalStore)\(/g;
-	// Walk every `useLayoutEffectSafe(() => {` / `React.useEffect(() => {`
-	// span and assert the callback body contains no hook calls.
 	const spans = [];
 	const re = /(?:useLayoutEffectSafe|React\.useEffect)\(\(\) => \{/g;
 	let m;
@@ -351,7 +280,7 @@ test('NO React hook is ever called inside an effect callback (the React #321 bla
 			else if (text[i] === '}') depth--;
 			i++;
 		}
-		spans.push({ start: m.index, end: i, head: text.slice(m.index, m.index + 30) });
+		spans.push({ start: m.index, end: i });
 	}
 	assert.ok(spans.length >= 3, `expected at least 3 effect callbacks (found ${spans.length})`);
 	const offenders = [];
@@ -364,11 +293,30 @@ test('NO React hook is ever called inside an effect callback (the React #321 bla
 	assert.deepEqual(offenders, [], `hooks called inside effect callbacks: ${JSON.stringify(offenders)}`);
 });
 
+test('the mirror effect holds no convergence machinery: one write per machine change, no retry, no view rebuild', () => {
+	// The 1.0.0 selection-drift hunt stacked a landing check, timed
+	// retries, a view-epoch rebuild, a global attempt cap and a
+	// "revert rejection" in onEdit on top of this effect — all answering
+	// a "DOM observer reverts machine writes" theory. The writes never
+	// failed to land: the shipped CodeMirror core's line break was
+	// "\n\t\t\t" (the build's re-indent of the vendored literals), so
+	// the document's string form never equaled the machine text. With
+	// the build fixed (scripts/build.test.js pins it) the mirror is
+	// again the plain last-applied-text comparison.
+	const text = componentText();
+	for (const marker of ['viewEpoch', 'mirrorTick', 'convergeAttemptsRef', 'convergeTotalRef', 'lastMachineWriteRef', 'docText()']) {
+		assert.ok(!text.includes(marker), `component.js must not carry ${marker}`);
+	}
+	assert.ok(text.includes('if (text !== lastTextRef.current) {'), 'the mirror writes only when the machine text moved past the last applied text');
+	assert.ok(text.includes('}, [phase]);'), 'the view is created once per ready surface — no rebuild epoch');
+	assert.ok(!/setTimeout\(/.test(text), 'no timed retry anywhere in the component');
+});
+
 test('the mirror effect ALWAYS ends with the catch-up repaint (the active-line duty)', () => {
 	const text = componentText();
 	const setContentAt = text.indexOf('surface.handle.setContent(text, selection)');
 	const mirrorEffectStart = text.lastIndexOf('React.useEffect(', setContentAt);
-	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase, mirrorTick]);', mirrorEffectStart));
+	const mirrorEffect = text.slice(mirrorEffectStart, text.indexOf('}, [state.draft, state.selection, phase]);', mirrorEffectStart));
 	// PlainTextMode's mirror effect paints the caret line UNCONDITIONALLY
 	// at the end of its ready path (components.js ~2295): its DOM paint
 	// reads the live caret. The CM6 twin is a catch-up repaint — the
@@ -395,22 +343,17 @@ test('echo suppression: machine-driven transactions never re-enter controller.ap
 	const onEditAt = text.indexOf('onEdit: (text) => {');
 	assert.ok(onEditAt !== -1, 'the deps onEdit handler was found');
 	const onEditSpan = text.slice(onEditAt, text.indexOf('onSelection:', onEditAt));
-	const echoGuardAt = onEditSpan.indexOf('if (mirroringRef.current === true) {');
+	const echoGuardAt = onEditSpan.indexOf('if (mirroringRef.current === true) return;');
 	const applyEditAt = onEditSpan.indexOf('.applyEdit(text)');
 	assert.ok(echoGuardAt !== -1, 'onEdit guards on the mirroring flag');
 	assert.ok(
 		applyEditAt !== -1 && echoGuardAt < applyEditAt,
 		'the guard precedes the controller call — a machine write is never re-reported as a user edit'
 	);
-	// The machine writes still tokenize: the mirroring branch feeds the
-	// session (and nothing else) before returning.
-	const mirroringBranch = onEditSpan.slice(echoGuardAt, onEditSpan.indexOf('}', echoGuardAt));
 	assert.ok(
-		mirroringBranch.includes('feedSession(text);'),
-		'a machine-written document still tokenizes (the session feed rides the mirroring branch)'
+		onEditSpan.indexOf('feedSession(text);') < echoGuardAt,
+		'the session feed runs BEFORE the echo guard — a machine-written document still tokenizes'
 	);
-	const branchFeedAt = onEditSpan.indexOf('feedSession(text);');
-	assert.ok(branchFeedAt < applyEditAt, 'the session feed precedes the controller call');
 	const onSelectionAt = text.indexOf('onSelection: (selection) => {');
 	assert.ok(onSelectionAt !== -1, 'the deps onSelection handler was found');
 	const onSelectionSpan = text.slice(onSelectionAt, text.indexOf('onScroll:', onSelectionAt));

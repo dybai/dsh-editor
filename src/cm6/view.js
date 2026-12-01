@@ -428,17 +428,6 @@ export function createCm6ViewFactory(cm6) {
 			if (session.degraded === true || session.idle === true) return [];
 			if (Array.isArray(session.lines) !== true || session.lines.length === 0) return [];
 			const doc = view.state.doc;
-			// THE STALE-SESSION GUARD (the reload-mix root): the session is
-			// the ENGINE's tokenization of a PREVIOUS text. After a doc
-			// change (a machine write, a reload) the transaction rebuilds
-			// decorations BEFORE feedSession catches up — building mark
-			// ranges from the stale line model against the NEW doc produced
-			// out-of-range ranges, the RangeSetBuilder threw INSIDE the
-			// mirror's dispatch, the transaction died, and the machine
-			// write was silently lost (polluted content survived every
-			// 重新加载). A stale session releases nothing; the progressive
-			// repaint rebuilds the tokens when the fresh session arrives.
-			if (typeof session.text === 'string' && session.text !== doc.toString()) return [];
 			const fromLine = doc.lineAt(view.viewport.from).number - 1;
 			// R6: the ceiling is consumed EXCLUSIVELY — decorate [fromLine, ceiling).
 			// lastLine is the viewport's exclusive line end, so a fully-tokenized
@@ -586,16 +575,6 @@ export function createCm6ViewFactory(cm6) {
 				}
 
 				update(update) {
-					try {
-						this.updateInner(update);
-					} catch (error) {
-						console.error('[dsh-editor-cm6 decoration update threw]', error);
-						host.__dshEditorDebug.lastPluginError = String((error && error.stack) || error);
-						throw error;
-					}
-				}
-
-				updateInner(update) {
 					// Pane resizes ride the existing measure cycle: a geometry change
 					// re-syncs the scroll-past-end pad before the decorations rebuild.
 					if (update.geometryChanged) syncScrollBeyondPad(update.view);
@@ -672,11 +651,8 @@ export function createCm6ViewFactory(cm6) {
 			const indent = currentPlan.indent;
 			if (indent.mode === 'tabs') {
 				// A NON-EMPTY selection indents the selected lines (the
-				// standard editor semantic). The old whole-range '\t'
-				// replace DELETED the selected text — during the broken-era
-				// selection desync each Tab press destroyed a wrong range
-				// and the destroyed text never came back: the polluted
-				// drafts this fix exists to prevent.
+				// standard editor semantic) — a whole-range '\t' replace
+				// would delete the selected text.
 				if (!view.state.selection.main.empty) return cm6.indentMore(view);
 				// A collapsed cursor: a literal tab through an
 				// insertText-style transaction; the selection maps through
@@ -731,81 +707,6 @@ export function createCm6ViewFactory(cm6) {
 		// a hidden one keeps the rule's fallback until the first geometry change).
 		syncScrollBeyondPad(view);
 
-		// TEMPORARY DIAGNOSTIC (the glyph-desync investigation — REMOVE once
-		// the foreign writer is identified): a console handle exposing the
-		// live DOM↔document sync state. The maintainer runs
-		// `__dshEditorDebug.check()` in DevTools and pastes the result.
-		host.__dshEditorDebug = {
-			view,
-			doc: () => view.state.doc.toString(),
-			selection: () => view.state.selection.main,
-			domLines: () => [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent),
-			check() {
-				const docLines = view.state.doc.toString().split('\n');
-				const domLines = [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent);
-				const firstDiff = docLines.findIndex((line, i) => domLines[i] !== line);
-				const foreign = [];
-				view.contentDOM.querySelectorAll('.cm-line').forEach((line, lineIndex) => {
-					for (const node of line.childNodes) {
-						const className = node.nodeType === 1 ? String(node.className || '') : '';
-						const isCM = node.nodeType === 1 && (className.startsWith('cm-') || className.startsWith('dsh-editor-cm6'));
-						if (node.nodeType === 1 && !isCM) {
-							foreign.push({ line: lineIndex, class: className, text: (node.textContent || '').slice(0, 40), html: (node.outerHTML || '').slice(0, 120) });
-						}
-						if (node.nodeType === 1 && className === 'dsh-editor-cm6-glyph' && (node.textContent || '').length > 0) {
-							foreign.push({ line: lineIndex, class: 'glyph-with-text', text: node.textContent.slice(0, 20) });
-						}
-					}
-				});
-				return {
-					docLines: docLines.length,
-					domLines: domLines.length,
-					docLength: view.state.doc.length,
-					domTextLength: view.contentDOM.textContent.length,
-					firstDiffLine: firstDiff === -1 ? null : firstDiff,
-					firstDiffDoc: firstDiff === -1 ? null : docLines[firstDiff].slice(0, 90),
-					firstDiffDom: firstDiff === -1 ? null : domLines[firstDiff].slice(0, 90),
-					foreignNodes: foreign,
-					lastException: this.lastException || null,
-				};
-			},
-			decorations() {
-				const ranges = [];
-				const length = view.state.doc.length;
-				const spansBreak = (from, to) => {
-					try {
-						return view.state.doc.lineAt(from).number !== view.state.doc.lineAt(Math.min(to, length)).number;
-					} catch (error) {
-						return 'THROWS: ' + String(error.message || error);
-					}
-				};
-				const collect = (set, source) => {
-					if (!set || typeof set.between !== 'function') return;
-					set.between(0, length, (from, to, value) => {
-						ranges.push({
-							source,
-							from,
-							to,
-							spansBreak: to > from ? spansBreak(from, to) : false,
-							class: value.class || '',
-							widget: value.widget ? (value.widget.constructor && value.widget.constructor.name) || 'widget' : null,
-							glyph: value.widget && value.widget.glyph !== undefined ? JSON.stringify(value.widget.glyph) : undefined,
-						});
-					});
-				};
-				collect(view.state.facet(cm6.EditorView.decorations), 'facet');
-				const p1 = view.plugin(decorationPlugin);
-				if (p1) collect(p1.decorations, 'decorationPlugin');
-				const p2 = view.plugin(activeLinePlugin);
-				if (p2) collect(p2.decorations, 'activeLinePlugin');
-				return ranges;
-			},
-		};
-		// Multiple keep-mounted tabs each hold a host handle; the window-level
-		// alias points at the most recently mounted instance (fine for the
-		// single-tab diagnosis flow).
-		window.__dshEditorDebug = host.__dshEditorDebug;
-
 		const reportScroll = () => {
 			if (typeof deps.onScroll !== 'function') return;
 			deps.onScroll({ top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
@@ -831,11 +732,6 @@ export function createCm6ViewFactory(cm6) {
 		}
 
 		const handle = {
-			/** The live document text — the authoritative last-applied mirror state. */
-			docText() {
-				return view.state.doc.toString();
-			},
-
 			/** Restore the framework's saved scroll offsets once. */
 			applyInitialScroll(target) {
 				if (target === null || typeof target !== 'object') return;

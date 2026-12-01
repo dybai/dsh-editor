@@ -7640,17 +7640,6 @@ function createCm6ViewFactory(cm6) {
 			if (session.degraded === true || session.idle === true) return [];
 			if (Array.isArray(session.lines) !== true || session.lines.length === 0) return [];
 			const doc = view.state.doc;
-			// THE STALE-SESSION GUARD (the reload-mix root): the session is
-			// the ENGINE's tokenization of a PREVIOUS text. After a doc
-			// change (a machine write, a reload) the transaction rebuilds
-			// decorations BEFORE feedSession catches up — building mark
-			// ranges from the stale line model against the NEW doc produced
-			// out-of-range ranges, the RangeSetBuilder threw INSIDE the
-			// mirror's dispatch, the transaction died, and the machine
-			// write was silently lost (polluted content survived every
-			// 重新加载). A stale session releases nothing; the progressive
-			// repaint rebuilds the tokens when the fresh session arrives.
-			if (typeof session.text === 'string' && session.text !== doc.toString()) return [];
 			const fromLine = doc.lineAt(view.viewport.from).number - 1;
 			// R6: the ceiling is consumed EXCLUSIVELY — decorate [fromLine, ceiling).
 			// lastLine is the viewport's exclusive line end, so a fully-tokenized
@@ -7798,16 +7787,6 @@ function createCm6ViewFactory(cm6) {
 				}
 
 				update(update) {
-					try {
-						this.updateInner(update);
-					} catch (error) {
-						console.error('[dsh-editor-cm6 decoration update threw]', error);
-						host.__dshEditorDebug.lastPluginError = String((error && error.stack) || error);
-						throw error;
-					}
-				}
-
-				updateInner(update) {
 					// Pane resizes ride the existing measure cycle: a geometry change
 					// re-syncs the scroll-past-end pad before the decorations rebuild.
 					if (update.geometryChanged) syncScrollBeyondPad(update.view);
@@ -7884,11 +7863,8 @@ function createCm6ViewFactory(cm6) {
 			const indent = currentPlan.indent;
 			if (indent.mode === 'tabs') {
 				// A NON-EMPTY selection indents the selected lines (the
-				// standard editor semantic). The old whole-range '\t'
-				// replace DELETED the selected text — during the broken-era
-				// selection desync each Tab press destroyed a wrong range
-				// and the destroyed text never came back: the polluted
-				// drafts this fix exists to prevent.
+				// standard editor semantic) — a whole-range '\t' replace
+				// would delete the selected text.
 				if (!view.state.selection.main.empty) return cm6.indentMore(view);
 				// A collapsed cursor: a literal tab through an
 				// insertText-style transaction; the selection maps through
@@ -7943,81 +7919,6 @@ function createCm6ViewFactory(cm6) {
 		// a hidden one keeps the rule's fallback until the first geometry change).
 		syncScrollBeyondPad(view);
 
-		// TEMPORARY DIAGNOSTIC (the glyph-desync investigation — REMOVE once
-		// the foreign writer is identified): a console handle exposing the
-		// live DOM↔document sync state. The maintainer runs
-		// `__dshEditorDebug.check()` in DevTools and pastes the result.
-		host.__dshEditorDebug = {
-			view,
-			doc: () => view.state.doc.toString(),
-			selection: () => view.state.selection.main,
-			domLines: () => [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent),
-			check() {
-				const docLines = view.state.doc.toString().split('\n');
-				const domLines = [...view.contentDOM.querySelectorAll('.cm-line')].map((d) => d.textContent);
-				const firstDiff = docLines.findIndex((line, i) => domLines[i] !== line);
-				const foreign = [];
-				view.contentDOM.querySelectorAll('.cm-line').forEach((line, lineIndex) => {
-					for (const node of line.childNodes) {
-						const className = node.nodeType === 1 ? String(node.className || '') : '';
-						const isCM = node.nodeType === 1 && (className.startsWith('cm-') || className.startsWith('dsh-editor-cm6'));
-						if (node.nodeType === 1 && !isCM) {
-							foreign.push({ line: lineIndex, class: className, text: (node.textContent || '').slice(0, 40), html: (node.outerHTML || '').slice(0, 120) });
-						}
-						if (node.nodeType === 1 && className === 'dsh-editor-cm6-glyph' && (node.textContent || '').length > 0) {
-							foreign.push({ line: lineIndex, class: 'glyph-with-text', text: node.textContent.slice(0, 20) });
-						}
-					}
-				});
-				return {
-					docLines: docLines.length,
-					domLines: domLines.length,
-					docLength: view.state.doc.length,
-					domTextLength: view.contentDOM.textContent.length,
-					firstDiffLine: firstDiff === -1 ? null : firstDiff,
-					firstDiffDoc: firstDiff === -1 ? null : docLines[firstDiff].slice(0, 90),
-					firstDiffDom: firstDiff === -1 ? null : domLines[firstDiff].slice(0, 90),
-					foreignNodes: foreign,
-					lastException: this.lastException || null,
-				};
-			},
-			decorations() {
-				const ranges = [];
-				const length = view.state.doc.length;
-				const spansBreak = (from, to) => {
-					try {
-						return view.state.doc.lineAt(from).number !== view.state.doc.lineAt(Math.min(to, length)).number;
-					} catch (error) {
-						return 'THROWS: ' + String(error.message || error);
-					}
-				};
-				const collect = (set, source) => {
-					if (!set || typeof set.between !== 'function') return;
-					set.between(0, length, (from, to, value) => {
-						ranges.push({
-							source,
-							from,
-							to,
-							spansBreak: to > from ? spansBreak(from, to) : false,
-							class: value.class || '',
-							widget: value.widget ? (value.widget.constructor && value.widget.constructor.name) || 'widget' : null,
-							glyph: value.widget && value.widget.glyph !== undefined ? JSON.stringify(value.widget.glyph) : undefined,
-						});
-					});
-				};
-				collect(view.state.facet(cm6.EditorView.decorations), 'facet');
-				const p1 = view.plugin(decorationPlugin);
-				if (p1) collect(p1.decorations, 'decorationPlugin');
-				const p2 = view.plugin(activeLinePlugin);
-				if (p2) collect(p2.decorations, 'activeLinePlugin');
-				return ranges;
-			},
-		};
-		// Multiple keep-mounted tabs each hold a host handle; the window-level
-		// alias points at the most recently mounted instance (fine for the
-		// single-tab diagnosis flow).
-		window.__dshEditorDebug = host.__dshEditorDebug;
-
 		const reportScroll = () => {
 			if (typeof deps.onScroll !== 'function') return;
 			deps.onScroll({ top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
@@ -8043,11 +7944,6 @@ function createCm6ViewFactory(cm6) {
 		}
 
 		const handle = {
-			/** The live document text — the authoritative last-applied mirror state. */
-			docText() {
-				return view.state.doc.toString();
-			},
-
 			/** Restore the framework's saved scroll offsets once. */
 			applyInitialScroll(target) {
 				if (target === null || typeof target !== 'object') return;
@@ -9067,17 +8963,6 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 		// shape shows), 'ready' (the view is mounted) or 'degraded' (the
 		// plain-text fallback owns this tab for good).
 		const [phase, setPhase] = React.useState('pending');
-		// THE CONVERGENCE GUARANTEE: a machine write can be silently
-		// reverted by CM6's DOM-observer pending context (stale browser
-		// mutations queued while the view was hidden/stale). When the
-		// mirror's write fails to land after retries, viewEpoch bumps and
-		// the view-create effect rebuilds the view from the CURRENT
-		// machine text — a fresh EditorView constructs from the text
-		// directly, so convergence is guaranteed.
-		const [viewEpoch, setViewEpoch] = React.useState(0);
-		// The mirror retry tick: re-runs the mirror effect for the
-		// scheduled retry attempts before the view rebuild.
-		const [mirrorTick, setMirrorTick] = React.useState(0);
 
 		/* ---- refs: the live values the effects and callbacks read ---- */
 		const hostRef = React.useRef(null);
@@ -9092,21 +8977,6 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 		const degradedRef = React.useRef(false);
 		const initialScrollAppliedRef = React.useRef(false);
 		const focusedRef = React.useRef(false);
-		// The convergence attempts counter (see viewEpoch above): reset on
-		// every landed machine write, incremented on every reverted one.
-		const convergeAttemptsRef = React.useRef(0);
-		// The GLOBAL convergence total: never reset by view rebuilds — the
-		// hard stop that prevents the infinite destroy/recreate loop when
-		// every machine write gets reverted.
-		const convergeTotalRef = React.useRef(0);
-		// THE REVERT-REJECTION state: the machine's most recent write,
-		// with the document it replaced. CM6's DOM observer can revert a
-		// programmatic write when a stale browser-mutation context is
-		// pending (the polluted-era view state) — the revert arrives as
-		// a REAL doc-change transaction AFTER the mirroring flag disarms
-		// and used to be reported as a USER edit, poisoning the machine
-		// draft with the pre-write content (the reload-mix loop).
-		const lastMachineWriteRef = React.useRef(null);
 
 		// Ref-during-render (the mode-code-highlight.js:74 pattern): the
 		// async continuations and per-dispatch callbacks read the LIVE
@@ -9257,36 +9127,18 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 			let activeLineMemo = { signature: '', text: null, ranges: [] };
 			const deps = {
 				onEdit: (text) => {
-					// Echo suppression FIRST: a machine mirror's transaction
-					// fires this listener. The DOM seam's programmatic writes
+					// The session eats every doc change — user edits AND
+					// machine mirrors alike (update is idempotent for
+					// unchanged text, and a machine-written document must
+					// tokenize too).
+					feedSession(text);
+					lastTextRef.current = text;
+					// Echo suppression: a machine mirror's transaction fires
+					// this listener. The DOM seam's programmatic writes
 					// raised no events; the flag restores that contract —
 					// the machine's own write must never be re-reported as
 					// a user edit.
-					if (mirroringRef.current === true) {
-						feedSession(text);
-						lastTextRef.current = text;
-						return;
-					}
-					// THE REVERT-REJECTION: within a second of a machine
-					// write, an "edit" that is byte-identical to the
-					// PRE-WRITE document is the DOM observer's revert of OUR
-					// write — not a user edit. Re-assert the machine text
-					// and skip the report AND the tokenize (a reverting
-					// environment used to spin the CPU here: tokenize →
-					// revert → tokenize → …); the re-assert's own mirror
-					// write re-feeds the session.
-					const write = lastMachineWriteRef.current;
-					if (write !== null && Date.now() - write.at < 1000 && text === write.before) {
-						// Re-assert through the mirror — but under the same
-						// global cap as the convergence loop: a permanently
-						// reverting environment must not create an infinite
-						// setContent/revert/render cycle (the blank-tab
-						// regression).
-						if ((convergeTotalRef.current || 0) <= 5) setMirrorTick((tick) => tick + 1);
-						return;
-					}
-					feedSession(text);
-					lastTextRef.current = text;
+					if (mirroringRef.current === true) return;
 					const live = controllerRef.current;
 					if (live !== null) live.applyEdit(text);
 				},
@@ -9385,7 +9237,7 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 					// teardown never breaks unmount
 				}
 			};
-		}, [phase, viewEpoch]);
+		}, [phase]);
 
 		/* ---- the engine session lifecycle ---- */
 		// After the view is ready: resolve the path's table language, ready
@@ -9452,71 +9304,13 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 			if (surface === null) return;
 			const text = draftText;
 			const selection = state.selection;
-			// The LIVE document is the authoritative "last applied text".
-			// The old lastTextRef comparison went stale across view
-			// re-mounts: a reload re-mounts the view with the React
-			// snapshot, which can lag the machine's settled text — the
-			// stale ref then equaled the stale mount text and SKIPPED the
-			// correcting write, leaving the view permanently diverged from
-			// the machine (the reload-mix bug: polluted content survived
-			// every 重新加载).
-			let applied = lastTextRef.current;
-			try {
-				applied = surface.handle.docText();
-			} catch {
-				// a torn-down surface falls back to the ref
-			}
-			if (text !== applied) {
+			if (text !== lastTextRef.current) {
 				mirroringRef.current = true;
 				try {
-					// Capture the write for the revert-rejection guard (the
-					// onEdit path above): a follow-up edit matching the
-					// PRE-WRITE document within 1s is the observer's revert,
-					// not a user edit.
-					lastMachineWriteRef.current = { text, before: applied, at: Date.now() };
 					surface.handle.setContent(text, selection);
 					lastTextRef.current = text;
-					// VERIFY-AND-CONVERGE: confirm the write actually landed.
-					// A stuck DOM-observer pending context can revert the
-					// transaction silently; retry on the next frames, then
-					// rebuild the view (which constructs from the machine
-					// text directly — convergence is guaranteed).
-					let landed = false;
-					try { landed = surface.handle.docText() === text; } catch { landed = false; }
-					if (landed !== true) {
-						// THE GLOBAL CAP: a permanently-reverting environment
-						// (the stale pending context never flushing) would
-						// otherwise loop forever — the viewEpoch rebuild
-						// resets the per-round counter, and each rebuild
-						// destroys and recreates the surface, which surfaced
-						// as a permanently blank tab. Across ALL rebuilds,
-						// after 5 total failed landings, give up: the editor
-						// keeps the browser-side content (still fully
-						// usable — the user can edit and save it), and one
-						// warning names the state.
-						convergeAttemptsRef.current = (convergeAttemptsRef.current || 0) + 1;
-						convergeTotalRef.current = (convergeTotalRef.current || 0) + 1;
-						const total = convergeTotalRef.current;
-						if (total > 5) {
-							if (total === 6) {
-								console.warn('[dsh-editor-cm6] machine writes keep getting reverted by the browser; convergence attempts stopped — the view keeps the current content (editing still works)');
-							}
-						} else if (convergeAttemptsRef.current <= 2) {
-							setTimeout(() => setMirrorTick((tick) => tick + 1), 150);
-						} else {
-							convergeAttemptsRef.current = 0;
-							setViewEpoch((epoch) => epoch + 1);
-						}
-					} else {
-						convergeAttemptsRef.current = 0;
-						convergeTotalRef.current = 0;
-					}
-				} catch (error) {
-					// a failing machine mirror never breaks the component —
-					// but it must be VISIBLE: a silent failure left the view
-					// permanently diverged from the machine (the reload-mix
-					// family) with no trace anywhere.
-					console.warn('[dsh-editor-cm6 machine content mirror failed]', error);
+				} catch {
+					// a failing machine mirror never breaks the component
 				} finally {
 					mirroringRef.current = false;
 				}
@@ -9544,7 +9338,7 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 			// pass, and the highlight follows the caret in the same frame
 			// instead of one selection change behind.
 			repaint();
-		}, [state.draft, state.selection, phase, mirrorTick]);
+		}, [state.draft, state.selection, phase]);
 
 		/* ---- live preference flips ---- */
 		// The plan re-derives per render (a handful of literals plus the
@@ -16487,7 +16281,7 @@ const VERSION = '1.0.0';
 // `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 // git subprocess fails — and the settings center shows the pair. Under
 // node --test the placeholder stays an inert literal.
-const BUILD_STAMP = "c229ffea";
+const BUILD_STAMP = "391066bb";
 const STYLE_ID = 'dsh-editor-styles';
 
 /* ---------------------------------------------------------- locale -- */
