@@ -577,7 +577,7 @@ const STYLES = `
 .dsh-editor-settings-dialog-note { padding: 2px 10px 8px; font-size: 11px; color: var(--dsw-alias-label-secondary); opacity: 0.8; }
 /* Ruler position (0.14.0): the numeric rulerColumn field in the appearance
  * section's RulerPositionSection row. */
-.dsh-editor-settings-dialog-number { height: 24px; width: 84px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; font-family: var(--dsw-font-mono, ui-monospace, monospace); }
+.dsh-editor-settings-dialog-number { height: 24px; width: 84px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; font-family: var(--ds-font-family-code, ui-monospace, monospace); }
 .dsh-editor-settings-dialog-number:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }
 .dsh-editor-settings-dialog-number:disabled { opacity: 0.45; cursor: default; }
 .dsh-editor-settings-dialog-error { margin-bottom: 8px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); font-size: 11px; color: var(--dsw-alias-state-error-primary); overflow: hidden; text-overflow: ellipsis; }
@@ -589,7 +589,7 @@ const STYLES = `
 .dsh-editor-settings-dialog-keymap-row { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
 .dsh-editor-settings-dialog-keymap-row:hover { background: var(--dsw-alias-bg-layer-1); }
 .dsh-editor-settings-dialog-keymap-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }
-.dsh-editor-settings-dialog-keymap-combo { flex: none; min-width: 88px; text-align: center; padding: 2px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; background: var(--dsw-alias-bg-layer-1); font-family: var(--dsh-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dsh-editor-settings-dialog-keymap-combo { flex: none; min-width: 88px; text-align: center; padding: 2px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; background: var(--dsw-alias-bg-layer-1); font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .dsh-editor-settings-dialog-keymap-record { flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 11px; cursor: pointer; white-space: nowrap; }
 .dsh-editor-settings-dialog-keymap-record:hover:not(:disabled) { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
 .dsh-editor-settings-dialog-keymap-record:disabled { opacity: 0.45; cursor: default; }
@@ -609,7 +609,7 @@ const STYLES = `
 .dsh-editor-goto-title { flex: none; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dsh-editor-goto-context { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-editor-goto-row { display: flex; gap: 6px; }
-.dsh-editor-goto-input { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; font-family: var(--dsh-font-mono, ui-monospace, monospace); }
+.dsh-editor-goto-input { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; font-family: var(--ds-font-family-code, ui-monospace, monospace); }
 .dsh-editor-goto-input:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }
 .dsh-editor-goto-jump { flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 11px; cursor: pointer; white-space: nowrap; }
 .dsh-editor-goto-jump:hover:not(:disabled) { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }

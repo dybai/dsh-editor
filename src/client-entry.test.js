@@ -261,6 +261,46 @@ test('the match-highlight layer CSS is wired with the shared metrics and theme a
 });
 
 /**
+ * The standalone monospace controls (the settings dialog's number field and
+ * keymap combo, the go-to-line input) read the host's code font stack —
+ * `--ds-font-family-code`, the variable the host DOES define. Neither
+ * `--dsh-font-mono` nor `--dsw-font-mono` is defined by any host
+ * stylesheet, so a `var()` on them always fell to its generic fallback
+ * (NSimSun on a zh-CN Windows).
+ *
+ * The built-in textarea surface is deliberately NOT part of this: the
+ * textarea and its overlay layers (match, whitespace, ruler, gutter) do
+ * fixed-cell arithmetic (a CJK cell is exactly two Latin cells), which
+ * holds in the fallback font and not in the host stack. They must stay on
+ * ONE declaration — a half-migrated set would shift the overlays off the
+ * characters.
+ */
+test('the standalone monospace controls use the host code font stack; the textarea surface keeps its shared family', () => {
+	const ruleBody = (selector) => {
+		const match = new RegExp(`\\n${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`).exec(ENTRY_TEXT);
+		assert.ok(match !== null, `the ${selector} rule was found`);
+		return match[1];
+	};
+	const hostStack = 'font-family: var(--ds-font-family-code, ui-monospace, monospace);';
+	for (const selector of ['.dsh-editor-settings-dialog-number', '.dsh-editor-settings-dialog-keymap-combo', '.dsh-editor-goto-input']) {
+		assert.ok(ruleBody(selector).includes(hostStack), `${selector} carries ${hostStack}`);
+	}
+	assert.equal(ENTRY_TEXT.includes('--dsh-font-mono'), false, 'the variable nobody defines is gone from the stylesheet');
+
+	const surface = ['.dsh-editor-area', '.dsh-editor-match', '.dsh-editor-whitespace', '.dsh-editor-ruler', '.dsh-editor-gutter'];
+	const families = surface.map((selector) => /font-family: [^;]+;/.exec(ruleBody(selector))?.[0]);
+	assert.ok(families[0] !== undefined, 'the textarea declares a font family');
+	for (let index = 1; index < surface.length; index += 1) {
+		assert.equal(families[index], families[0], `${surface[index]} shares the textarea's family declaration`);
+	}
+	assert.equal(
+		(ENTRY_TEXT.match(/--dsw-font-mono/g) || []).length,
+		surface.length,
+		'only the textarea surface still reads --dsw-font-mono (one declaration per layer)'
+	);
+});
+
+/**
  * Task 11 retirement guard (CSS half): the code-highlight-only backdrop
  * rules are gone — the token layer classes (`.dsh-editor-tokens`,
  * `.dsh-editor-token-row`), the inkless overlay variant (transparent text
