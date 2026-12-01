@@ -65,6 +65,7 @@ import { resolveExtensionPlan } from './view-plan.js';
 import { lineTokenDecorations } from './highlight-adapter.js';
 import { matchDecorationDescriptors } from './match-decorations.js';
 import { whitespaceDecorationDescriptors } from './whitespace-decorations.js';
+import { glyphPlacements } from './glyph-layer.js';
 import { rulerGeometry } from './ruler-layer.js';
 import { cm6BaseTheme } from './theme.js';
 import { languageOf } from '../highlight/languages.js';
@@ -522,6 +523,7 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 				lineTokenDecorations,
 				matchDecorationDescriptors,
 				whitespaceDecorationDescriptors,
+				glyphPlacements,
 				rulerGeometry,
 				cm6BaseTheme,
 				// R9 + C1: the active-line ranges derive from the

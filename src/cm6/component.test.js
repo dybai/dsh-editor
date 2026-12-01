@@ -456,6 +456,7 @@ test('the deps seam carries the pinned ten members (R9) into the view', () => {
 		'lineTokenDecorations,',
 		'matchDecorationDescriptors,',
 		'whitespaceDecorationDescriptors,',
+		'glyphPlacements,',
 		'rulerGeometry,',
 		'cm6BaseTheme,',
 		'activeLineRanges: () => {',
@@ -631,6 +632,7 @@ test('the pure cores are imported statically; CM6 arrives only through the loade
 		"import { lineTokenDecorations } from './highlight-adapter.js'",
 		"import { matchDecorationDescriptors } from './match-decorations.js'",
 		"import { whitespaceDecorationDescriptors } from './whitespace-decorations.js'",
+		"import { glyphPlacements } from './glyph-layer.js'",
 		"import { rulerGeometry } from './ruler-layer.js'",
 		"import { cm6BaseTheme } from './theme.js'",
 	]) {

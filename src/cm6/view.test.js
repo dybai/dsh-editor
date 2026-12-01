@@ -227,7 +227,58 @@ test('whitespace glyphs paint via a cm6.layer with glyphSvgShape SVGs — never 
 	assert.ok(!text.includes('GlyphWidget'), 'the inline GlyphWidget is gone — glyphs are painted, never inserted');
 	assert.ok(!text.includes('cm6.WidgetType'), 'no vendored WidgetType usage — the layer paints overlays');
 	assert.ok(text.includes('glyphSvgShape('), 'the SVG shapes come from the whitespace pure core');
-	assert.ok(text.includes('viewBox') && text.includes('yCenterEm'), 'the SVG spec geometry (viewBox, yCenterEm) is honored');
+	assert.ok(text.includes('viewBox'), 'the SVG spec geometry (viewBox) is honored');
+});
+
+/** The glyph layer extension's source, from its declaration to its closing brace. */
+function glyphLayerText() {
+	const text = viewText();
+	const layerAt = text.indexOf('function glyphLayerExtension()');
+	assert.ok(layerAt !== -1, 'the glyph layer extension was found');
+	return text.slice(layerAt, text.indexOf('\n\t\t}\n', layerAt));
+}
+
+test('glyph sizing is mounted with the always-on shell theme — an unmounted theme left every glyph at 0×0', () => {
+	// The layer rewrite kept the sizing rules in a `glyphTheme()` that no
+	// compartment mounted any more: every glyph SVG rendered 0×0, so the
+	// three whitespace switches painted 386 invisible nodes.
+	const text = viewText();
+	assert.ok(!text.includes('glyphTheme'), 'no separate glyph theme exists to forget to mount');
+	const shellTheme = text.slice(text.indexOf('const SHELL_BASE_THEME'), text.indexOf('function svgAttributeName'));
+	assert.ok(shellTheme.includes("'& .dsh-editor-cm6-glyph': {"), 'the glyph box rule lives in the shell base theme');
+	const svgRuleAt = shellTheme.indexOf("'& .dsh-editor-cm6-glyph svg': {");
+	assert.ok(svgRuleAt !== -1, 'the glyph SVG rule lives in the shell base theme');
+	const svgRule = shellTheme.slice(svgRuleAt, shellTheme.indexOf('}', svgRuleAt));
+	assert.ok(svgRule.includes("width: '1ch'") && svgRule.includes("height: '1ch'"), 'the SVG gets a real size');
+	assert.ok(text.includes('cm6.EditorView.baseTheme(SHELL_BASE_THEME)'), 'the shell base theme is an unconditional extension');
+});
+
+test('glyph boxes come from the view’s measured character coordinates — never offset × cell width', () => {
+	// `left = origin + offset × charWidth` on the line's first row is wrong
+	// for every CJK character, bold run, tab and wrapped row before the
+	// glyph. The layer asks the view where each character really is.
+	const layer = glyphLayerText();
+	assert.ok(layer.includes('view.coordsAtPos(pos, side)'), 'the measuring seam is the view’s own coordsAtPos');
+	assert.ok(layer.includes('deps.glyphPlacements('), 'the placement math stays in the injected pure core');
+	assert.ok(!/\.from \* \w+/.test(layer), 'no offset × cell-width arithmetic');
+	assert.ok(!layer.includes('measureCharWidth('), 'no probe is mounted (a DOM write) inside the layer’s read phase');
+	assert.ok(!layer.includes('measureTextOrigin('), 'no single text origin stands in for per-character positions');
+});
+
+test('a line with a following line carries its break into the whitespace scan (the ↵ glyph)', () => {
+	// The scan is per line; a lone line's text never ends in a break, so
+	// `showsNewlineGlyph` answered false for every line and ↵ never painted.
+	const layer = glyphLayerText();
+	assert.ok(layer.includes('line.number < doc.lines'), 'the layer knows whether a break follows the line');
+	assert.ok(layer.includes('`${line.text}\\n`'), 'the break rides the scanned text');
+});
+
+test('the glyph layer re-marks on every update except a pure selection move', () => {
+	// Token repaints are empty transactions (no doc/viewport/geometry flag)
+	// but they change faces — and with them character positions.
+	const layer = glyphLayerText();
+	assert.ok(layer.includes('update.transactions.length > 0 && !update.selectionSet'), 'non-selection transactions (repaint ticks, reconfigures) re-mark');
+	assert.ok(layer.includes('update.docChanged || update.viewportChanged || update.geometryChanged'), 'document, viewport and geometry changes re-mark');
 });
 
 test('every EditorView theme spec value is a style OBJECT, never a declaration string (the 1.0.0 mangling regression)', () => {
@@ -255,14 +306,13 @@ test('every EditorView theme spec value is a style OBJECT, never a declaration s
 test('whitespace glyphs paint per visible line — never a whole-document materialization (I1)', () => {
 	const text = viewText();
 	assert.ok(text.includes('dsh-editor-cm6-glyph-layer'), 'the glyph painting layer exists');
-	// The layer iterates the VISIBLE .cm-line divs (CM6's own viewport
-	// virtualization bounds the work) — never a whole-document toString.
-	const layerAt = text.indexOf('function glyphLayerExtension()');
-	assert.ok(layerAt !== -1, 'the glyph layer extension was found');
-	const layer = text.slice(layerAt, text.indexOf('\n\t\t}\n', layerAt));
-	assert.ok(layer.includes("view.contentDOM.querySelectorAll('.cm-line')"), 'the layer iterates the visible line divs');
-	assert.ok(!layer.includes('view.state.doc.toString()'), 'the glyph layer never materializes the whole document');
-	assert.ok(layer.includes('lineObj.text'), 'the glyph positions compute from the doc line API per visible line');
+	// The layer walks the document lines of the view's VIEWPORT (CM6's
+	// own virtualization bounds the work) — never a whole-document toString.
+	const layer = glyphLayerText();
+	assert.ok(layer.includes('view.viewport.from') && layer.includes('view.viewport.to'), 'the layer walks the viewport span');
+	assert.ok(layer.includes('doc.lineAt(pos)'), 'one document line at a time');
+	assert.ok(!layer.includes('doc.toString()'), 'the glyph layer never materializes the whole document');
+	assert.ok(!layer.includes('querySelectorAll'), 'the layer reads the document model, not the line DOM');
 });
 
 test('the character-cell measurer probes in the SAME font family the theme paints the code text with', () => {
@@ -340,6 +390,7 @@ test('decoration sources are injected deps, never re-implemented in the shell', 
 		'deps.lineTokenDecorations(',
 		'deps.matchDecorationDescriptors(',
 		'deps.whitespaceDecorationDescriptors(',
+		'deps.glyphPlacements(',
 		'deps.rulerGeometry(',
 		'deps.cm6BaseTheme(',
 		'deps.activeLineRanges',
@@ -349,6 +400,7 @@ test('decoration sources are injected deps, never re-implemented in the shell', 
 	// The pure cores arrive as deps — their modules are never statically imported.
 	assert.ok(!text.includes("from './highlight-adapter.js'"), 'the highlight adapter is not statically imported');
 	assert.ok(!text.includes("from './whitespace-decorations.js'"), 'the whitespace core is not statically imported');
+	assert.ok(!text.includes("from './glyph-layer.js'"), 'the glyph placement core is not statically imported');
 	assert.ok(!text.includes("from './ruler-layer.js'"), 'the ruler core is not statically imported');
 	assert.ok(!text.includes("from './theme.js'"), 'the theme core is not statically imported');
 });

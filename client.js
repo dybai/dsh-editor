@@ -7278,11 +7278,35 @@ const RULER_LINE_CLASS = 'dsh-editor-cm6-ruler-line';
 /** The SVG namespace the glyph widgets build their ink in. */
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
-/** The shell's own always-on styles: the match washes and the ruler ink.
- * Spec values are nested style OBJECTS — declaration STRINGS explode into
- * invalid CSS under style-mod's for..in (the theme.js spec-format red line). */
+/** The shell's own always-on styles: the glyph overlay, the match washes
+ * and the ruler ink. Spec values are nested style OBJECTS — declaration
+ * STRINGS explode into invalid CSS under style-mod's for..in (the theme.js
+ * spec-format red line).
+ *
+ * The glyph rules live HERE, in the unconditional base theme, on purpose:
+ * the layers sit inside the editor root, so the scoped selectors reach
+ * them, and a rule that rides a separately-mounted theme is a rule that
+ * can be left unmounted (it was: every glyph SVG then rendered 0×0). The
+ * glyph box is placed by the layer marker (left/top/width/height); the SVG
+ * centers itself in that box at one character cell. pointer-events: none
+ * keeps the overlay out of the browser's hit-testing. */
 const SHELL_BASE_THEME = {
 	'& .dsh-editor-cm6-glyph-layer': { pointerEvents: 'none' },
+	'& .dsh-editor-cm6-glyph': {
+		position: 'absolute',
+		opacity: 0.25,
+		color: 'var(--dsw-alias-label-primary)',
+		pointerEvents: 'none',
+	},
+	'& .dsh-editor-cm6-glyph svg': {
+		position: 'absolute',
+		left: '50%',
+		top: '50%',
+		width: '1ch',
+		height: '1ch',
+		transform: 'translate(-50%, -50%)',
+		overflow: 'visible',
+	},
 	'& .dsh-editor-cm6-match-word': { background: 'color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)' },
 	'& .dsh-editor-cm6-match-selection': { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent)' },
 	'& .dsh-editor-cm6-ruler-line': { background: 'var(--dsw-alias-border-l1)', pointerEvents: 'none' },
@@ -7372,21 +7396,19 @@ function indentUnitOf(indent) {
 }
 
 /**
- * The whitespace scan window: the viewport's lines widened by 2 rows on
- * each side, clamped into the document — the DOM layer's own windowing
- * convention (its `visibleWindow` margin, components.js ~404-411). The
- * window, not the document, is what the whitespace scan covers; the
- * margin keeps fast scrolling painting a buffer around the visible
- * region so the boundary lines never show un-glyphed mid-scroll.
+ * The client-coordinate origin a layer's markers are positioned against:
+ * the scroller's box moved back by its scroll offsets (what CodeMirror's
+ * own layer markers subtract). A marker at `client − base` scrolls with
+ * the content.
  * @param {object} view - the editor view.
- * @returns {{ first: number, last: number }} the 1-based inclusive line
- *   range the scan covers.
+ * @returns {{ left: number, top: number }} the layer origin in client px.
  */
-function whitespaceWindow(view) {
-	const doc = view.state.doc;
-	const first = Math.max(1, doc.lineAt(view.viewport.from).number - 2);
-	const last = Math.min(doc.lines, doc.lineAt(view.viewport.to).number + 2);
-	return { first, last };
+function layerBase(view) {
+	const scroller = view.scrollDOM;
+	const rect = scroller.getBoundingClientRect();
+	const scaleX = Number.isFinite(view.scaleX) && view.scaleX > 0 ? view.scaleX : 1;
+	const scaleY = Number.isFinite(view.scaleY) && view.scaleY > 0 ? view.scaleY : 1;
+	return { left: rect.left - scroller.scrollLeft * scaleX, top: rect.top - scroller.scrollTop * scaleY };
 }
 
 /** Builder feed order: position, then side, then end, then layer tie-break. */
@@ -7475,61 +7497,54 @@ function createCm6ViewFactory(cm6) {
 	}
 
 	/**
-	 * The whitespace glyph layer marker: an absolutely-positioned span
-	 * painted OVER the whitespace position (never inserted into the text
-	 * flow). Carries the glyph char and the optional advance width for
-	 * tab/CR replaces. Drawn by the glyph layer's marker system.
+	 * The whitespace glyph layer marker: an absolutely-positioned box laid
+	 * OVER the whitespace character it stands for (never inserted into the
+	 * text flow), holding the glyph's vector shape centered in it. The box
+	 * is the character's own measured cell — see `deps.glyphPlacements`.
 	 */
 	class GlyphPaintMarker {
-		constructor(ownerDoc, glyph, left, top, widthPx) {
+		constructor(ownerDoc, box) {
 			this.ownerDoc = ownerDoc;
-			this.glyph = glyph;
-			this.left = left;
-			this.top = top;
-			this.widthPx = widthPx;
-			this.shape = glyphSvgShape(glyph);
+			this.glyph = box.glyph;
+			this.left = box.left;
+			this.top = box.top;
+			this.width = box.width;
+			this.height = box.height;
 		}
 
 		eq(other) {
-			return other instanceof GlyphPaintMarker && other.glyph === this.glyph && other.left === this.left && other.top === this.top && other.widthPx === this.widthPx;
+			return (
+				other instanceof GlyphPaintMarker &&
+				other.glyph === this.glyph &&
+				other.left === this.left &&
+				other.top === this.top &&
+				other.width === this.width &&
+				other.height === this.height
+			);
 		}
 
 		draw() {
 			const dom = this.ownerDoc.createElement('span');
 			dom.className = GLYPH_CLASS;
-			// Inline styles (not theme-scoped): the glyph layer div is a
-			// sibling of the content div (outside .cm-editor), so the
-			// glyphTheme's `& .dsh-editor-cm6-glyph` scoped selector does
-			// NOT reach it. pointer-events:none is critical — without it
-			// the browser's hit-testing targets the paint spans during
-			// click/drag, and posAtCoords maps the wrong positions.
-			dom.style.cssText = 'position: absolute; opacity: 0.25; color: var(--dsw-alias-label-primary); pointer-events: none;';
-			dom.style.left = this.left + 'px';
-			dom.style.top = this.top + 'px';
-			if (this.widthPx !== null && this.widthPx !== undefined) dom.style.width = this.widthPx + 'px';
-			if (this.shape !== null) {
-				const svg = buildGlyphSvg(this.ownerDoc, this.shape);
-				const centered = this.widthPx !== null && this.widthPx !== undefined;
-				svg.style.left = centered ? '50%' : '0';
-				svg.style.top = '0';
-				svg.style.transform = `translate(${centered ? '-50%' : '0'}, calc(-50% - ${this.shape.yCenterEm}em))`;
-				dom.appendChild(svg);
-			} else {
-				dom.textContent = this.glyph;
-			}
+			const shape = glyphSvgShape(this.glyph);
+			if (shape !== null) dom.appendChild(buildGlyphSvg(this.ownerDoc, shape));
+			else dom.textContent = this.glyph;
+			this.place(dom);
 			return dom;
 		}
 
+		/** Reuse the drawn node when it already holds this glyph's shape. */
 		update(dom, oldMarker) {
-			if (!oldMarker.eq(this)) return false;
+			if (!(oldMarker instanceof GlyphPaintMarker) || oldMarker.glyph !== this.glyph) return false;
 			this.place(dom);
 			return true;
 		}
 
 		place(dom) {
-			dom.style.left = this.left + 'px';
-			dom.style.top = this.top + 'px';
-			if (this.widthPx !== null && this.widthPx !== undefined) dom.style.width = this.widthPx + 'px';
+			dom.style.left = `${this.left}px`;
+			dom.style.top = `${this.top}px`;
+			dom.style.width = `${this.width}px`;
+			dom.style.height = `${this.height}px`;
 		}
 	}
 
@@ -7583,22 +7598,6 @@ function createCm6ViewFactory(cm6) {
 
 		function anyWhitespace(slice) {
 			return slice.spaces === true || slice.tabs === true || slice.newlines === true;
-		}
-
-		/** The glyph box geometry (mirrors the DOM layer's proven shapes). */
-		function glyphTheme() {
-			return cm6.EditorView.theme({
-				'& .dsh-editor-cm6-glyph': {
-					display: 'inline-block',
-					width: 0,
-					height: 0,
-					position: 'relative',
-					opacity: 0.25,
-					color: 'var(--dsw-alias-label-primary)',
-					pointerEvents: 'none',
-				},
-				'& .dsh-editor-cm6-glyph svg': { position: 'absolute', width: '1ch', height: '1ch', overflow: 'visible' },
-			});
 		}
 
 		/** Scroll-beyond padding: the last line can reach the pane top. */
@@ -7722,49 +7721,60 @@ function createCm6ViewFactory(cm6) {
 		}
 
 		/**
-		 * The whitespace glyph painting layer (replaces the old inline-widget
-		 * approach): glyphs are ABSOLUTE-POSITIONED OVERLAYS painted over
-		 * the whitespace characters — the whitespace chars stay in the doc
-		 * untouched, no glyph DOM ever enters the text flow, and the
-		 * DOM↔doc desync class is structurally impossible. The layer
-		 * iterates the visible .cm-line divs (which CM6 keeps in sync with
-		 * the viewport), computes the glyph positions per line via the
-		 * pure core + the live char measurements, and returns the paint
-		 * markers.
+		 * The whitespace glyph painting layer: glyphs are ABSOLUTE-POSITIONED
+		 * OVERLAYS laid over the whitespace characters — the characters stay
+		 * in the document untouched and no glyph DOM enters the text flow.
+		 *
+		 * Where a character is on screen is the browser's answer, not a
+		 * column count: the advance of every character before it (CJK,
+		 * bold faces, fallback fonts), the tab stops and the visual row a
+		 * wrapped line put it on. So the layer walks the viewport's
+		 * document lines, lets the pure cores say WHICH positions carry a
+		 * glyph, and asks the view (`coordsAtPos`) WHERE each one is. The
+		 * markers callback runs in CodeMirror's measure read phase, which
+		 * is where layout reads belong — it writes nothing.
 		 */
 		function glyphLayerExtension() {
 			return cm6.layer({
 				above: true,
 				class: 'dsh-editor-cm6-glyph-layer',
-				// Re-mark only on geometry/doc/viewport/focus changes — never
-				// on selection-only updates. The markers read live layout
-				// (getBoundingClientRect per visible line); running that
-				// during every selection update forced synchronous layouts
-				// between CM6's DOM mutation and its scroll compensation,
-				// which surfaced as a visible one-row content jump on each
-				// selection ("文字跟着动"). Glyphs don't depend on the
-				// selection, so selection-only updates skip the re-mark.
-				update: (update) => update.docChanged || update.viewportChanged || update.geometryChanged || update.focusChanged,
+				// Re-mark whenever characters can have moved: document,
+				// viewport and geometry changes, and every other transaction
+				// that is not a pure selection move — token repaints arrive
+				// as empty transactions and change faces (bold/italic), and
+				// with them positions. A selection move alone moves no
+				// character, so it skips the measuring.
+				update: (update) =>
+					update.docChanged || update.viewportChanged || update.geometryChanged || update.focusChanged || (update.transactions.length > 0 && !update.selectionSet),
 				markers: (view) => {
 					const show = currentPlan.whitespace;
 					if (anyWhitespace(show) !== true) return [];
-					const cw = measureCharWidth(view.dom);
-					const originLeft = measureTextOrigin(view);
+					const doc = view.state.doc;
 					const ownerDoc = view.dom.ownerDocument;
+					const base = layerBase(view);
+					const measure = (pos, side) => {
+						const rect = view.coordsAtPos(pos, side);
+						if (rect === null) return null;
+						return { left: rect.left - base.left, top: rect.top - base.top, bottom: rect.bottom - base.top };
+					};
+					// The fallback cell for a box the browser gives no width
+					// (a break glyph, a row-ending space): the view's own
+					// measured character width — no probe is mounted here.
+					const cellWidth = Number.isFinite(view.defaultCharacterWidth) && view.defaultCharacterWidth > 0 ? view.defaultCharacterWidth : FALLBACK_CHAR_WIDTH;
 					const out = [];
-					const lineDivs = view.contentDOM.querySelectorAll('.cm-line');
-					lineDivs.forEach((div) => {
-						let pos;
-						try { pos = view.posAtDOM(div, 0); } catch { return; }
-						const lineObj = view.state.doc.lineAt(pos);
-						const descriptors = deps.whitespaceDecorationDescriptors({ text: lineObj.text, show });
-						const lineTop = div.getBoundingClientRect().top - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
-						for (const d of descriptors) {
-							const left = originLeft + d.from * cw;
-							const widthPx = d.widthCols !== undefined ? d.widthCols * cw : null;
-							out.push(new GlyphPaintMarker(ownerDoc, d.glyph, left, lineTop, widthPx));
+					let pos = view.viewport.from;
+					while (pos <= view.viewport.to) {
+						const line = doc.lineAt(pos);
+						// The scan is per line, and a lone line's text never ends
+						// in a break: a line with a following line carries its
+						// break into the scanned text so the ↵ glyph is emitted.
+						const text = line.number < doc.lines ? `${line.text}\n` : line.text;
+						const descriptors = deps.whitespaceDecorationDescriptors({ text, show });
+						for (const box of deps.glyphPlacements({ descriptors, lineFrom: line.from, measure, cellWidth })) {
+							out.push(new GlyphPaintMarker(ownerDoc, box));
 						}
-					});
+						pos = line.to + 1;
+					}
 					return out;
 				},
 			});
@@ -8431,6 +8441,155 @@ function whitespaceDecorationDescriptors(input = {}) {
 			return module.exports;
 		})();
 
+		/* src/cm6/glyph-layer.js */
+		const glyphLayer = (function () {
+			var module = { exports: {} };
+			var exports = module.exports;
+const { WHITESPACE_GLYPHS } = whitespace;
+
+/**
+ * CM6 whitespace glyph overlay — the placement pure core.
+ *
+ * `glyphPlacements({ descriptors, lineFrom, measure, cellWidth })` turns one
+ * line's whitespace descriptors (the `whitespaceDecorationDescriptors`
+ * output for that line's text, offsets line-local) into the boxes the view
+ * shell paints its overlay markers in: `{ glyph, left, top, width, height }`.
+ *
+ * The core does NO cell arithmetic. Where a character is on screen depends
+ * on things only the browser knows — the real advance of every character
+ * before it (CJK, bold faces, fallback fonts), tab stops, and which visual
+ * row a wrapped line put it on — so every box comes from the injected
+ * `measure(pos, side)`, the view's own character coordinates:
+ *
+ * - `measure(pos, 1)` answers the LEFT edge of the character after `pos`,
+ * - `measure(pos, -1)` the RIGHT edge of the character before `pos`,
+ *
+ * each as `{ left, top, bottom }` in the coordinate space the shell paints
+ * in, or `null` for a position it cannot measure (not rendered).
+ *
+ * Shapes:
+ * - a space or a tab is boxed from its left edge to the next position's
+ *   edge on the same visual row; when that distance is unusable (the
+ *   browser hung a row-ending space at zero width, the next position is on
+ *   another row) the box takes `cellWidth`;
+ * - a RUN of consecutive spaces — indentation, mostly — is measured at its
+ *   two ends only and divided evenly, as long as both ends are on one
+ *   visual row (two measurements instead of one pair per space); a run that
+ *   wraps falls back to per-character measurement;
+ * - a line break glyph sits just past the line's last character, on the
+ *   line's LAST visual row, `cellWidth` wide.
+ *
+ * A position that cannot be measured is skipped; unusable input (no
+ * `measure`, non-array descriptors, a throwing or garbage-returning
+ * `measure`) yields fewer boxes, never a throw and never a `NaN`.
+ *
+ * Zero CM6, zero DOM: the shell owns the measuring and the marker DOM.
+ *
+ * @module @dybai/dsh-editor/cm6/glyph-layer
+ */
+
+
+/** A finite number, or the fallback. */
+function finiteOr(value, fallback) {
+	return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/** Whether two measured edges lie on the same visual row. */
+function sameRow(a, b) {
+	return Math.abs(a.top - b.top) < Math.max(1, (a.bottom - a.top) / 2);
+}
+
+/**
+ * The overlay boxes for one line's whitespace glyphs. See the module doc.
+ * @param {any} [input] - the line's descriptors and the measuring seam.
+ * @param {any} [input.descriptors] - `whitespaceDecorationDescriptors`
+ *   output for this line's text, in ascending line-local offsets.
+ * @param {any} [input.lineFrom] - the line's start as a document offset.
+ * @param {any} [input.measure] - `(pos, side) => { left, top, bottom } | null`.
+ * @param {any} [input.cellWidth] - one character cell in px: the width of a
+ *   box whose own width cannot be measured.
+ * @returns {Array<{ glyph: string, left: number, top: number, width: number, height: number }>}
+ *   the boxes, in descriptor order.
+ */
+function glyphPlacements(input = {}) {
+	const source = input !== null && typeof input === 'object' ? input : {};
+	const boxes = [];
+	if (!Array.isArray(source.descriptors) || typeof source.measure !== 'function') return boxes;
+	const descriptors = source.descriptors.filter(
+		(d) => d !== null && typeof d === 'object' && typeof d.glyph === 'string' && Number.isInteger(d.from) && d.from >= 0
+	);
+	const lineFrom = Math.max(0, Math.floor(finiteOr(source.lineFrom, 0)));
+	const cellWidth = Math.max(0, finiteOr(source.cellWidth, 0));
+
+	/** One measured edge, or null when the view cannot answer usably. */
+	function edge(pos, side) {
+		let rect;
+		try {
+			rect = source.measure(pos, side);
+		} catch {
+			return null;
+		}
+		if (rect === null || typeof rect !== 'object') return null;
+		if (!Number.isFinite(rect.left) || !Number.isFinite(rect.top) || !Number.isFinite(rect.bottom)) return null;
+		return rect;
+	}
+
+	function push(glyph, left, row, width) {
+		boxes.push({ glyph, left, top: row.top, width, height: Math.max(0, row.bottom - row.top) });
+	}
+
+	/** A glyph standing on ONE document character (a space, a tab, a CR). */
+	function placeCharacter(glyph, pos) {
+		const start = edge(pos, 1);
+		if (start === null) return;
+		const end = edge(pos + 1, -1);
+		const measured = end !== null && sameRow(start, end) && end.left > start.left;
+		push(glyph, start.left, start, measured ? end.left - start.left : cellWidth);
+	}
+
+	let index = 0;
+	while (index < descriptors.length) {
+		const descriptor = descriptors[index];
+		const pos = lineFrom + descriptor.from;
+		if (descriptor.glyph === WHITESPACE_GLYPHS.newline) {
+			// The break itself has no character box: stand just past the
+			// line's last character, on the row that character is on.
+			const at = edge(pos, -1);
+			if (at !== null) push(descriptor.glyph, at.left, at, cellWidth);
+			index += 1;
+			continue;
+		}
+		if (descriptor.glyph !== WHITESPACE_GLYPHS.space) {
+			placeCharacter(descriptor.glyph, pos);
+			index += 1;
+			continue;
+		}
+		let last = index;
+		while (
+			last + 1 < descriptors.length &&
+			descriptors[last + 1].glyph === WHITESPACE_GLYPHS.space &&
+			descriptors[last + 1].from === descriptors[last].from + 1
+		) {
+			last += 1;
+		}
+		const count = last - index + 1;
+		const start = count > 1 ? edge(pos, 1) : null;
+		const end = count > 1 ? edge(pos + count, -1) : null;
+		if (start !== null && end !== null && sameRow(start, end) && end.left > start.left) {
+			const width = (end.left - start.left) / count;
+			for (let step = 0; step < count; step++) push(descriptor.glyph, start.left + step * width, start, width);
+		} else {
+			for (let step = 0; step < count; step++) placeCharacter(descriptor.glyph, pos + step);
+		}
+		index = last + 1;
+	}
+	return boxes;
+}
+
+			Object.assign(module.exports, { glyphPlacements });
+			return module.exports;
+		})();
+
 		/* src/cm6/ruler-layer.js */
 		const rulerLayer = (function () {
 			var module = { exports: {} };
@@ -8667,6 +8826,7 @@ const { resolveExtensionPlan } = viewPlan;
 const { lineTokenDecorations } = highlightAdapter;
 const { matchDecorationDescriptors } = matchDecorations;
 const { whitespaceDecorationDescriptors } = whitespaceDecorations;
+const { glyphPlacements } = glyphLayer;
 const { rulerGeometry } = rulerLayer;
 const { cm6BaseTheme } = theme;
 const { languageOf } = languages;
@@ -9187,6 +9347,7 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 				lineTokenDecorations,
 				matchDecorationDescriptors,
 				whitespaceDecorationDescriptors,
+				glyphPlacements,
 				rulerGeometry,
 				cm6BaseTheme,
 				// R9 + C1: the active-line ranges derive from the
@@ -16289,7 +16450,7 @@ const VERSION = '1.0.0';
 // `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 // git subprocess fails — and the settings center shows the pair. Under
 // node --test the placeholder stays an inert literal.
-const BUILD_STAMP = "5b2f64f4";
+const BUILD_STAMP = "1c99ebb5";
 const STYLE_ID = 'dsh-editor-styles';
 
 /* ---------------------------------------------------------- locale -- */
