@@ -35,6 +35,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cm6BaseTheme } from './theme.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VIEW_PATH = path.join(HERE, 'view.js');
@@ -262,6 +263,16 @@ test('whitespace glyphs paint per visible line — never a whole-document materi
 	assert.ok(layer.includes("view.contentDOM.querySelectorAll('.cm-line')"), 'the layer iterates the visible line divs');
 	assert.ok(!layer.includes('view.state.doc.toString()'), 'the glyph layer never materializes the whole document');
 	assert.ok(layer.includes('lineObj.text'), 'the glyph positions compute from the doc line API per visible line');
+});
+
+test('the character-cell measurer probes in the SAME font family the theme paints the code text with', () => {
+	// The probe mounts on the host (outside .cm-editor), so it names its font
+	// itself. A family that differs from the theme's measures another font's
+	// cell and puts the ruler on the wrong column.
+	const text = viewText();
+	const family = cm6BaseTheme()['.cm-scroller'].fontFamily;
+	assert.ok(text.includes(`font-family: ${family};`), `the probe declares the theme's family (${family})`);
+	assert.ok(!text.includes('--dsw-font-mono'), 'the variable no host stylesheet defines is gone');
 });
 
 test('the ruler rides the vendored layer() primitive with the measured char width and its fallback', () => {

@@ -76,8 +76,23 @@ test('cm6BaseTheme returns a plain selector → style-object map (the style-mod 
 	assert.deepEqual(gated, [], 'DSH variables switch with the app theme; the theme never gates on CM6 dark/light');
 });
 
+test('the editor font is the host code font stack — the variable the host actually defines', () => {
+	// `--dsw-font-mono` is defined by NO host stylesheet: the old
+	// `var(--dsw-font-mono, ui-monospace, monospace)` always resolved to its
+	// fallback, which a zh-CN Windows maps to NSimSun. NSimSun ships a single
+	// weight, so every bold token was SYNTHESIZED (double-struck, one extra
+	// pixel of advance per glyph) — the blurry markdown bold. The host's own
+	// code blocks read `--ds-font-family-code` (real bold faces, CJK fallback).
+	const theme = cm6BaseTheme();
+	const family = 'var(--ds-font-family-code, ui-monospace, monospace)';
+	assert.equal(theme['&'].fontFamily, family, 'the wrapper takes the host code font stack');
+	assert.equal(theme['.cm-scroller'].fontFamily, family, 'the code text takes the host code font stack');
+	const declarations = Object.values(theme).map((styleObject) => declarationsOf(styleObject)).join('\n');
+	assert.doesNotMatch(declarations, /--dsw-font-mono/, 'the undefined variable is gone from the theme');
+});
+
 test('the theme references only dsw alias and font variables (no shiki vars)', () => {
-	const allowed = /^--(?:dsw-alias-[\w-]+|dsw-font-mono|shiki-[\w-]+)$/;
+	const allowed = /^--(?:dsw-alias-[\w-]+|ds-font-family-code|shiki-[\w-]+)$/;
 	const declarations = Object.values(cm6BaseTheme())
 		.map((styleObject) => declarationsOf(styleObject))
 		.join('\n');
@@ -93,7 +108,7 @@ test('the content rule mirrors .dsh-editor-area font metrics and palette', () =>
 	const theme = cm6BaseTheme();
 	assert.ok('&' in theme, 'the & rule styles the editor wrapper');
 	const content = declarationsOf(theme['&']);
-	assert.match(content, /font-family: var\(--dsw-font-mono/, 'the DSH mono family is the first fallback');
+	assert.match(content, /font-family: var\(--ds-font-family-code/, 'the host code family is the first choice');
 	assert.match(content, /font-size: 13px/, 'the textarea size is mirrored');
 	assert.match(content, /line-height: 1\.5/, 'the textarea line height is mirrored');
 	assert.match(content, /tab-size: 4/, 'the textarea tab size is mirrored');
@@ -107,7 +122,7 @@ test('the scroller re-declares the font metrics the CM6 base theme hard-codes', 
 	// textarea metrics on the code text.
 	const scroller = declarationsOf(cm6BaseTheme()['.cm-scroller']);
 	assert.ok(scroller.length > 0, 'the scroller rule exists');
-	assert.match(scroller, /font-family: var\(--dsw-font-mono/, 'the DSH mono family reaches the code text');
+	assert.match(scroller, /font-family: var\(--ds-font-family-code/, 'the host code family reaches the code text');
 	assert.match(scroller, /line-height: 1\.5/, 'the textarea line height reaches the code text');
 });
 

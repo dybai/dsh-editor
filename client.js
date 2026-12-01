@@ -7318,7 +7318,8 @@ function measureCharWidth(host) {
 		const doc = host.ownerDocument;
 		const probe = doc.createElement('span');
 		probe.textContent = '0000000000';
-		probe.style.cssText = 'position: absolute; visibility: hidden; white-space: pre; font-family: var(--dsw-font-mono, ui-monospace, monospace); font-size: 13px;';
+		// The probe sits outside .cm-editor, so it names the theme's family itself.
+		probe.style.cssText = 'position: absolute; visibility: hidden; white-space: pre; font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 13px;';
 		host.appendChild(probe);
 		const width = probe.getBoundingClientRect().width / 10;
 		host.removeChild(probe);
@@ -8174,7 +8175,9 @@ function fontStyleClasses(fontStyle) {
  * regression that left every glyph SVG unstyled at 300×150. Values here
  * are objects, verified against the vendored style-mod in theme.test.js.
  *
- * `&` mirrors `.dsh-editor-area`'s font metrics and palette. CM6's base
+ * `&` mirrors `.dsh-editor-area`'s font metrics and palette; the font
+ * FAMILY is the host's code stack (`--ds-font-family-code`), because this
+ * surface paints bold/italic tokens and needs real faces for them. CM6's base
  * theme hard-codes `monospace`/1.4 on `.cm-scroller`, so the scroller
  * rule re-declares the metrics the code text actually inherits; the
  * native focus outline is suppressed, and `.cm-selectionBackground`
@@ -8188,17 +8191,22 @@ function fontStyleClasses(fontStyle) {
  */
 function cm6BaseTheme() {
 	const SELECTION_TINT = 'color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent)';
+	// The host's code font stack (what its own code blocks read): families
+	// with real bold faces plus a CJK fallback. A generic `monospace` alone
+	// resolves to NSimSun on a zh-CN Windows — one weight only, so bold
+	// tokens were synthesized (smeared, and one pixel wider per glyph).
+	const CODE_FONT = 'var(--ds-font-family-code, ui-monospace, monospace)';
 	return {
 		'&': {
 			background: 'var(--dsw-alias-bg-base)',
 			color: 'var(--dsw-alias-label-primary)',
-			fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)',
+			fontFamily: CODE_FONT,
 			fontSize: '13px',
 			lineHeight: 1.5,
 			tabSize: 4,
 		},
 		'&.cm-focused': { outline: 'none' },
-		'.cm-scroller': { fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)', lineHeight: 1.5 },
+		'.cm-scroller': { fontFamily: CODE_FONT, lineHeight: 1.5 },
 		'.cm-selectionBackground': { background: SELECTION_TINT },
 		'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: SELECTION_TINT },
 		'.cm-gutters': {
@@ -16281,7 +16289,7 @@ const VERSION = '1.0.0';
 // `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 // git subprocess fails — and the settings center shows the pair. Under
 // node --test the placeholder stays an inert literal.
-const BUILD_STAMP = "391066bb";
+const BUILD_STAMP = "5b2f64f4";
 const STYLE_ID = 'dsh-editor-styles';
 
 /* ---------------------------------------------------------- locale -- */

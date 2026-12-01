@@ -106,7 +106,8 @@ function measureCharWidth(host) {
 		const doc = host.ownerDocument;
 		const probe = doc.createElement('span');
 		probe.textContent = '0000000000';
-		probe.style.cssText = 'position: absolute; visibility: hidden; white-space: pre; font-family: var(--dsw-font-mono, ui-monospace, monospace); font-size: 13px;';
+		// The probe sits outside .cm-editor, so it names the theme's family itself.
+		probe.style.cssText = 'position: absolute; visibility: hidden; white-space: pre; font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 13px;';
 		host.appendChild(probe);
 		const width = probe.getBoundingClientRect().width / 10;
 		host.removeChild(probe);
