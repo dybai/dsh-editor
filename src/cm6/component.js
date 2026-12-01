@@ -67,6 +67,7 @@ import { matchDecorationDescriptors } from './match-decorations.js';
 import { whitespaceDecorationDescriptors } from './whitespace-decorations.js';
 import { glyphPlacements } from './glyph-layer.js';
 import { rulerGeometry } from './ruler-layer.js';
+import { createDegradedRetry } from './degraded-retry.js';
 import { cm6BaseTheme } from './theme.js';
 import { languageOf } from '../highlight/languages.js';
 import { detectIndentUnit } from '../indent.js';
@@ -337,31 +338,6 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 		const onScrollChangeRef = React.useRef(null);
 		onScrollChangeRef.current = props.onScrollChange;
 
-		/** Feed the engine session a doc change (idempotent for unchanged text). */
-		const feedSession = React.useCallback(
-			(text) => {
-				const session = sessionRef.current;
-				if (session === null || engine === null || engine === undefined) return;
-				try {
-					engine.update(session, text);
-				} catch {
-					// a throwing engine degrades to plain ink — never breaks the edit
-				}
-			},
-			[engine]
-		);
-
-		/** Degradation is one-way per component: log once, leave the CM6 path. */
-		const degrade = React.useCallback(
-			(reason, error) => {
-				if (degradedRef.current) return;
-				degradedRef.current = true;
-				logWarn('cm6', `code-highlight degraded to plain text — ${reason} (${error === undefined ? 'no error detail' : messageOf(error)})`);
-				setPhase('degraded');
-			},
-			[logWarn]
-		);
-
 		/**
 		 * A no-op transaction: the decoration plugin's update rebuilds the
 		 * decoration set on every dispatch, so an empty-effects dispatch is
@@ -376,6 +352,60 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 				// a destroyed or mid-teardown view is skipped
 			}
 		}, []);
+
+		/**
+		 * The engine's tokenize-budget retry (its "Degradation discipline"):
+		 * a blown pass only SIGNALS on the session and commits nothing —
+		 * the surface driving `update` retries once on the next frame. The
+		 * policy (one retry per blowout, one pending frame, a blown retry
+		 * stays plain) is src/cm6/degraded-retry.js; this is the wiring:
+		 * re-run the tokenize for the session the tab still owns, then
+		 * repaint so the retried rows land.
+		 */
+		const degradedRetry = React.useMemo(
+			() =>
+				createDegradedRetry({
+					requestFrame: (fn) => requestAnimationFrame(() => fn()),
+					retry: (session, text) => {
+						if (sessionRef.current !== session) return;
+						try {
+							engine.update(session, text);
+						} catch {
+							// a throwing engine degrades to plain ink
+						}
+						repaint();
+					},
+				}),
+			[engine, repaint]
+		);
+
+		/** Feed the engine session a doc change (idempotent for unchanged text). */
+		const feedSession = React.useCallback(
+			(text) => {
+				const session = sessionRef.current;
+				if (session === null || engine === null || engine === undefined) return;
+				try {
+					engine.update(session, text);
+				} catch {
+					// a throwing engine degrades to plain ink — never breaks the edit
+				}
+				// A budget blowout is read off the session here — the one
+				// place every normal update passes through.
+				degradedRetry.watch(session, text);
+			},
+			[engine, degradedRetry]
+		);
+
+		/** Degradation is one-way per component: log once, leave the CM6 path. */
+		const degrade = React.useCallback(
+			(reason, error) => {
+				if (degradedRef.current) return;
+				degradedRef.current = true;
+				logWarn('cm6', `code-highlight degraded to plain text — ${reason} (${error === undefined ? 'no error detail' : messageOf(error)})`);
+				setPhase('degraded');
+			},
+			[logWarn]
+		);
 
 		// The extension plan (Task 8's pure normalizer), with the indent
 		// 'auto' pre-resolution: the detection memoizes on the draft (its
@@ -621,6 +651,9 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 			arm();
 			return () => {
 				cancelled = true;
+				// A retry frame still pending for this session must not
+				// tokenize into a disposed one.
+				degradedRetry.cancel();
 				if (session !== null) {
 					try {
 						engine.dispose(session);
@@ -630,7 +663,7 @@ export function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscri
 				}
 				if (sessionRef.current === session) sessionRef.current = null;
 			};
-		}, [phase, props.path, engine, feedSession]);
+		}, [phase, props.path, engine, feedSession, degradedRetry]);
 
 		/* ---- the machine mirror (echo-suppressed) ---- */
 		// THE framework-is-source-of-truth seam (spec §5.4): a machine

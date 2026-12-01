@@ -8677,6 +8677,123 @@ function rulerGeometry(input = {}) {
 			return module.exports;
 		})();
 
+		/* src/cm6/degraded-retry.js */
+		const degradedRetry = (function () {
+			var module = { exports: {} };
+			var exports = module.exports;
+/**
+ * The one-shot retry behind the highlight engine's tokenize-budget signal.
+ *
+ * The engine is callback-free (src/highlight/engine.js, "Degradation
+ * discipline"): a budget blowout leaves `degraded = true` and
+ * `degradedNotified = false` ON the session, commits nothing, and expects
+ * whoever drives `update` to read the flags, mark `degradedNotified` and
+ * retry once on the next frame. The legacy token layer did; the CM6
+ * surface replaced it without that half, so a session whose first pass
+ * blew — the first tokenize of a freshly loaded bundle is the slow one —
+ * stayed plain until the next edit fed the engine again.
+ *
+ * `createDegradedRetry({ requestFrame, retry })` is that half as a pure
+ * core (no React, no DOM — the component injects both seams):
+ *
+ * - `watch(session, text)` runs after every NORMAL `engine.update`. A
+ *   fresh blowout (`degraded` and not yet notified) is marked notified and
+ *   earns ONE frame; anything else is left alone.
+ * - The frame calls `retry(session, text)` — the component re-runs
+ *   `engine.update` and repaints. A blowout inside the retry is consumed
+ *   (marked notified, never re-scheduled): the document stays plain until
+ *   the next normal update, whose blowout is a new episode.
+ * - At most one frame is ever pending. A second blowout inside the frame
+ *   window rides the pending frame with the newest text; a session that
+ *   recovered before the frame (an edit tokenized inside the budget) is
+ *   not re-tokenized over the stale text.
+ * - `cancel()` drops the pending retry (the session was disposed); the
+ *   helper stays usable for the next session.
+ *
+ * Never throws: a missing or throwing frame seam degrades to "no retry",
+ * a throwing retry leaves the episode consumed.
+ *
+ * @module @dybai/dsh-editor/cm6/degraded-retry
+ */
+
+/**
+ * @param {object} [deps] - the injected seams.
+ * @param {(fn: () => void) => any} [deps.requestFrame] - schedule `fn` on
+ *   the next frame.
+ * @param {(session: object, text: string) => void} [deps.retry] - re-run
+ *   the tokenize for `session` over `text` and repaint.
+ * @returns {{ watch: (session: any, text: string) => boolean, cancel: () => void }}
+ */
+function createDegradedRetry(deps = {}) {
+	const source = deps !== null && typeof deps === 'object' ? deps : {};
+	const requestFrame = typeof source.requestFrame === 'function' ? source.requestFrame : null;
+	const retry = typeof source.retry === 'function' ? source.retry : () => {};
+
+	/** The session (and the text it blew on) the pending frame retries. */
+	let pendingSession = null;
+	let pendingText = '';
+	/** Whether one frame is already scheduled (the single-pending-frame rule). */
+	let framePending = false;
+
+	function runFrame() {
+		framePending = false;
+		const session = pendingSession;
+		const text = pendingText;
+		pendingSession = null;
+		pendingText = '';
+		if (session === null) return; // cancelled
+		// A later normal update already recovered the session: its rows are
+		// the fresh ones, the saved text is stale.
+		if (session.degraded !== true) return;
+		try {
+			retry(session, text);
+		} catch {
+			// the retry is as contained as the update it retries
+		}
+		// One retry per episode: a blowout inside the retry is consumed
+		// here, so nothing reads it as a fresh one.
+		if (session.degraded === true) session.degradedNotified = true;
+	}
+
+	/**
+	 * Take a fresh blowout off the session.
+	 * @param {any} session - the session `engine.update` just ran on.
+	 * @param {string} text - the text that update was given.
+	 * @returns {boolean} true when a retry is pending for this blowout.
+	 */
+	function watch(session, text) {
+		if (session === null || typeof session !== 'object') return false;
+		if (session.degraded !== true || session.degradedNotified !== false) return false;
+		session.degradedNotified = true;
+		if (requestFrame === null) return false;
+		pendingSession = session;
+		pendingText = text;
+		if (framePending) return true;
+		framePending = true;
+		try {
+			requestFrame(runFrame);
+		} catch {
+			framePending = false;
+			pendingSession = null;
+			pendingText = '';
+			return false;
+		}
+		return true;
+	}
+
+	/** Drop the pending retry; a frame already scheduled becomes a no-op. */
+	function cancel() {
+		pendingSession = null;
+		pendingText = '';
+	}
+
+	return { watch, cancel };
+}
+
+			Object.assign(module.exports, { createDegradedRetry });
+			return module.exports;
+		})();
+
 		/* src/highlight/languages.js */
 		const languages = (function () {
 			var module = { exports: {} };
@@ -8828,6 +8945,7 @@ const { matchDecorationDescriptors } = matchDecorations;
 const { whitespaceDecorationDescriptors } = whitespaceDecorations;
 const { glyphPlacements } = glyphLayer;
 const { rulerGeometry } = rulerLayer;
+const { createDegradedRetry } = degradedRetry;
 const { cm6BaseTheme } = theme;
 const { languageOf } = languages;
 const { detectIndentUnit } = indent;
@@ -9161,31 +9279,6 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 		const onScrollChangeRef = React.useRef(null);
 		onScrollChangeRef.current = props.onScrollChange;
 
-		/** Feed the engine session a doc change (idempotent for unchanged text). */
-		const feedSession = React.useCallback(
-			(text) => {
-				const session = sessionRef.current;
-				if (session === null || engine === null || engine === undefined) return;
-				try {
-					engine.update(session, text);
-				} catch {
-					// a throwing engine degrades to plain ink — never breaks the edit
-				}
-			},
-			[engine]
-		);
-
-		/** Degradation is one-way per component: log once, leave the CM6 path. */
-		const degrade = React.useCallback(
-			(reason, error) => {
-				if (degradedRef.current) return;
-				degradedRef.current = true;
-				logWarn('cm6', `code-highlight degraded to plain text — ${reason} (${error === undefined ? 'no error detail' : messageOf(error)})`);
-				setPhase('degraded');
-			},
-			[logWarn]
-		);
-
 		/**
 		 * A no-op transaction: the decoration plugin's update rebuilds the
 		 * decoration set on every dispatch, so an empty-effects dispatch is
@@ -9200,6 +9293,60 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 				// a destroyed or mid-teardown view is skipped
 			}
 		}, []);
+
+		/**
+		 * The engine's tokenize-budget retry (its "Degradation discipline"):
+		 * a blown pass only SIGNALS on the session and commits nothing —
+		 * the surface driving `update` retries once on the next frame. The
+		 * policy (one retry per blowout, one pending frame, a blown retry
+		 * stays plain) is src/cm6/degraded-retry.js; this is the wiring:
+		 * re-run the tokenize for the session the tab still owns, then
+		 * repaint so the retried rows land.
+		 */
+		const degradedRetry = React.useMemo(
+			() =>
+				createDegradedRetry({
+					requestFrame: (fn) => requestAnimationFrame(() => fn()),
+					retry: (session, text) => {
+						if (sessionRef.current !== session) return;
+						try {
+							engine.update(session, text);
+						} catch {
+							// a throwing engine degrades to plain ink
+						}
+						repaint();
+					},
+				}),
+			[engine, repaint]
+		);
+
+		/** Feed the engine session a doc change (idempotent for unchanged text). */
+		const feedSession = React.useCallback(
+			(text) => {
+				const session = sessionRef.current;
+				if (session === null || engine === null || engine === undefined) return;
+				try {
+					engine.update(session, text);
+				} catch {
+					// a throwing engine degrades to plain ink — never breaks the edit
+				}
+				// A budget blowout is read off the session here — the one
+				// place every normal update passes through.
+				degradedRetry.watch(session, text);
+			},
+			[engine, degradedRetry]
+		);
+
+		/** Degradation is one-way per component: log once, leave the CM6 path. */
+		const degrade = React.useCallback(
+			(reason, error) => {
+				if (degradedRef.current) return;
+				degradedRef.current = true;
+				logWarn('cm6', `code-highlight degraded to plain text — ${reason} (${error === undefined ? 'no error detail' : messageOf(error)})`);
+				setPhase('degraded');
+			},
+			[logWarn]
+		);
 
 		// The extension plan (Task 8's pure normalizer), with the indent
 		// 'auto' pre-resolution: the detection memoizes on the draft (its
@@ -9445,6 +9592,9 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 			arm();
 			return () => {
 				cancelled = true;
+				// A retry frame still pending for this session must not
+				// tokenize into a disposed one.
+				degradedRetry.cancel();
 				if (session !== null) {
 					try {
 						engine.dispose(session);
@@ -9454,7 +9604,7 @@ function createCodeMirrorMode({ cm6Loader, engine, PlainTextMode, subscribeProgr
 				}
 				if (sessionRef.current === session) sessionRef.current = null;
 			};
-		}, [phase, props.path, engine, feedSession]);
+		}, [phase, props.path, engine, feedSession, degradedRetry]);
 
 		/* ---- the machine mirror (echo-suppressed) ---- */
 		// THE framework-is-source-of-truth seam (spec §5.4): a machine
@@ -16450,7 +16600,7 @@ const VERSION = '1.0.0';
 // `<git short SHA>.<UTC HHmm>` — or the fallback `yyyyMMdd.HHmm` when the
 // git subprocess fails — and the settings center shows the pair. Under
 // node --test the placeholder stays an inert literal.
-const BUILD_STAMP = "1c99ebb5";
+const BUILD_STAMP = "8bb8239f";
 const STYLE_ID = 'dsh-editor-styles';
 
 /* ---------------------------------------------------------- locale -- */

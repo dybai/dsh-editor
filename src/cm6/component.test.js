@@ -610,6 +610,46 @@ test('progressive repaint: subscribeProgress ticks dispatch a view transaction (
 	);
 });
 
+/* ------------------------------------------- the tokenize-budget retry -- */
+
+test('a blown tokenize budget is retried once on the next frame (the engine\'s one-shot retry contract)', () => {
+	// The engine only SIGNALS a budget blowout on the session; the surface
+	// that drives `update` owns the retry (src/cm6/degraded-retry.js holds
+	// the policy, tested there). Without this wiring a session whose first
+	// pass blew — the cold first load of a new bundle — stayed plain until
+	// the next edit.
+	const text = componentText();
+	assert.ok(text.includes('createDegradedRetry({'), 'the component builds the retry helper');
+
+	// Every normal feed hands the session to the retry AFTER the update.
+	const feedAt = text.indexOf('const feedSession = React.useCallback(');
+	assert.ok(feedAt !== -1, 'feedSession was found');
+	const feed = text.slice(feedAt, text.indexOf('[engine, degradedRetry]', feedAt));
+	assert.ok(feed.length > 0 && feed.length < 1200, 'feedSession depends on the engine and the retry helper');
+	const updateAt = feed.indexOf('engine.update(session, text);');
+	const watchAt = feed.indexOf('degradedRetry.watch(session, text);');
+	assert.ok(updateAt !== -1 && watchAt > updateAt, 'the blowout is read off the session after the update ran');
+
+	// The retry itself: only for the session that is still the tab's,
+	// re-run the tokenize, then repaint (the decoration plugin rebuilds on
+	// transactions only).
+	const helperAt = text.indexOf('createDegradedRetry({');
+	const helper = text.slice(helperAt, text.indexOf('[engine, repaint]', helperAt));
+	assert.ok(helper.length > 0 && helper.length < 1600, 'the helper is memoized on the engine and the repaint callback');
+	const guardAt = helper.indexOf('if (sessionRef.current !== session) return;');
+	const retryUpdateAt = helper.indexOf('engine.update(session, text);');
+	const repaintAt = helper.indexOf('repaint();');
+	assert.ok(guardAt !== -1, 'a retry for a session the tab no longer owns is dropped');
+	assert.ok(retryUpdateAt > guardAt, 'the retry re-runs the tokenize');
+	assert.ok(repaintAt > retryUpdateAt, 'the retried rows are painted by a repaint transaction');
+	assert.ok(helper.includes('requestAnimationFrame('), 'the retry rides the next animation frame');
+
+	// The session teardown drops a pending retry.
+	const lifecycleAt = text.indexOf('engine.dispose(session);');
+	const lifecycle = text.slice(text.lastIndexOf('return () => {', lifecycleAt), text.indexOf('}, [phase, props.path, engine, feedSession, degradedRetry]);', lifecycleAt));
+	assert.ok(lifecycle.includes('degradedRetry.cancel();'), 'the session cleanup cancels the pending retry');
+});
+
 /* ------------------------------------------------ the controller subscription -- */
 
 test('the component subscribes to the controller state (useSyncExternalStore with the fallback)', () => {
@@ -634,6 +674,7 @@ test('the pure cores are imported statically; CM6 arrives only through the loade
 		"import { whitespaceDecorationDescriptors } from './whitespace-decorations.js'",
 		"import { glyphPlacements } from './glyph-layer.js'",
 		"import { rulerGeometry } from './ruler-layer.js'",
+		"import { createDegradedRetry } from './degraded-retry.js'",
 		"import { cm6BaseTheme } from './theme.js'",
 	]) {
 		assert.ok(text.includes(marker), `${marker} is a static import`);
